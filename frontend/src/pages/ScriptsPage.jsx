@@ -32,7 +32,7 @@ export default function ScriptsPage() {
   const { t } = useTranslation();
   const { scriptType: routeParam } = useParams();
   const activeType = resolveRouteScriptType(routeParam);
-  const { request, notify, setToolbarContent } = useApp();
+  const { isOwner, request, notify, setToolbarContent } = useApp();
 
   const [scripts, setScripts] = useState([]);
   const [search, setSearch] = useState('');
@@ -41,6 +41,10 @@ export default function ScriptsPage() {
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState(null);
+
+  useEffect(() => {
+    if (activeType === 'request') setShowAnonymous(false);
+  }, [activeType]);
 
   const loadScripts = useCallback(async () => {
     try {
@@ -122,16 +126,18 @@ export default function ScriptsPage() {
           ) : null
         }
       >
-        <Button size="small" variant="outlined" startIcon={<RefreshIcon fontSize="small" />} onClick={handleRefreshCache}>
-          {t('common.refreshCache')}
-        </Button>
+        {isOwner && (
+          <Button size="small" variant="outlined" startIcon={<RefreshIcon fontSize="small" />} onClick={handleRefreshCache}>
+            {t('common.refreshCache')}
+          </Button>
+        )}
         <Button size="small" variant="contained" startIcon={<AddIcon fontSize="small" />} onClick={openCreate}>
           {t('scripts.createScript')}
         </Button>
       </TableToolbar>,
     );
     return () => setToolbarContent(null);
-  }, [setToolbarContent, t, search, activeType, showAnonymous, selectedIds.length, handleBatchDelete, handleRefreshCache, openCreate]);
+  }, [setToolbarContent, t, search, activeType, showAnonymous, selectedIds.length, handleBatchDelete, handleRefreshCache, openCreate, isOwner]);
 
   const handleDelete = useCallback(
     async (script) => {

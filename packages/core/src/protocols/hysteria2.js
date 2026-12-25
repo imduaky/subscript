@@ -1,78 +1,6 @@
 import { extractUnknownFields } from '../common/merge.js';
 import { buildSingBoxTls, parseSingBoxTls, applyMihomoTls, parseMihomoTls, MIHOMO_TLS_KEYS } from '../common/tls.js';
-import { compareVersions } from '../common/ua.js';
-
-/**
- * Parse a bandwidth string or number into integer Mbps (minimum 1 when positive).
- * Supports `"1 Gbps"` -> `1000`, `"100 Mbps"` -> `100`, `"500 Kbps"` -> `1`, `"50"` -> `50`.
- */
-function parseBandwidthMbps(val) {
-  if (val === undefined || val === null || val === '') return undefined;
-  if (typeof val === 'number') {
-    return Number.isFinite(val) && val > 0 ? Math.max(1, Math.round(val)) : undefined;
-  }
-  const str = String(val).trim();
-  if (!str) return undefined;
-  const match = str.match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z/]*)$/);
-  if (!match) return undefined;
-  const num = Number(match[1]);
-  if (!Number.isFinite(num) || num <= 0) return undefined;
-  const rawUnit = match[2] || '';
-  const unit = rawUnit.toLowerCase();
-
-  let mbps;
-  if (rawUnit === 'GBps' || rawUnit === 'GB/s') mbps = num * 8000;
-  else if (rawUnit === 'MBps' || rawUnit === 'MB/s') mbps = num * 8;
-  else if (rawUnit === 'KBps' || rawUnit === 'KB/s') mbps = (num * 8) / 1000;
-  else if (rawUnit === 'Bps' || rawUnit === 'B/s') mbps = (num * 8) / 1_000_000;
-  else if (unit === '' || unit === 'mbps' || unit === 'm' || unit === 'mb/s') mbps = num;
-  else if (unit === 'gbps' || unit === 'g' || unit === 'gb/s') mbps = num * 1000;
-  else if (unit === 'tbps' || unit === 't' || unit === 'tb/s') mbps = num * 1_000_000;
-  else if (unit === 'kbps' || unit === 'k' || unit === 'kb/s') mbps = num / 1000;
-  else if (unit === 'bps' || unit === 'b' || unit === 'b/s') mbps = num / 1_000_000;
-  else mbps = num;
-
-  return Math.max(1, Math.round(mbps));
-}
-
-function parseDurationToSeconds(val) {
-  if (val === undefined || val === null || val === '') return undefined;
-  if (typeof val === 'number') {
-    return Number.isFinite(val) && val > 0 ? Math.round(val) : undefined;
-  }
-  const s = String(val).trim();
-  if (!s) return undefined;
-  if (/^\d+(?:\.\d+)?$/.test(s)) {
-    const n = Number(s);
-    return n > 0 ? Math.round(n) : undefined;
-  }
-  const tokenRe = /(\d+(?:\.\d+)?)(ms|s|m|h)/gi;
-  let totalSec = 0;
-  let matched = false;
-  let lastIndex = 0;
-  let m;
-  while ((m = tokenRe.exec(s)) !== null) {
-    if (m.index !== lastIndex) return undefined;
-    lastIndex = tokenRe.lastIndex;
-    matched = true;
-    const num = Number(m[1]);
-    const unit = m[2].toLowerCase();
-    if (unit === 'ms') totalSec += num / 1000;
-    else if (unit === 's') totalSec += num;
-    else if (unit === 'm') totalSec += num * 60;
-    else if (unit === 'h') totalSec += num * 3600;
-  }
-  if (!matched || lastIndex !== s.length || totalSec <= 0) return undefined;
-  return Math.max(1, Math.round(totalSec));
-}
-
-function formatSecondsToDuration(val) {
-  if (val === undefined || val === null || val === '') return '';
-  if (typeof val === 'string' && /[a-z]/i.test(val)) return val.trim();
-  const num = Number(val);
-  if (!Number.isFinite(num) || num <= 0) return '';
-  return `${Math.round(num)}s`;
-}
+import { parseBandwidthMbps, parseDurationToSeconds, formatSecondsToDuration } from '../common/units.js';
 
 function normalizeServerPortsList(val) {
   const rawList = Array.isArray(val)
@@ -192,12 +120,10 @@ function parseMihomo(obj) {
 function toSingBox(node, ctx) {
   const c = node.config || {};
   const singBoxPorts = normalizeServerPortsList(c.server_ports).map((p) => p.replace(/-/g, ':'));
-  const supportsPortHopping = !ctx?.version || compareVersions(ctx.version, '1.11.0') >= 0;
-  const hasServerPort = Number(c.server_port) > 0;
 
   const out = { type: 'hysteria2', tag: node.name, server: c.server };
   // Sing-box forbids setting both `server_port` and `server_ports` simultaneously
-  if (singBoxPorts.length > 0 && (supportsPortHopping || !hasServerPort)) {
+  if (singBoxPorts.length > 0) {
     out.server_ports = singBoxPorts;
     if (c.hop_interval) out.hop_interval = String(c.hop_interval);
   } else {

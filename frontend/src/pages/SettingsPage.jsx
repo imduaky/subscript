@@ -29,6 +29,7 @@ export default function SettingsPage() {
   const { t } = useTranslation();
   const {
     mode,
+    isOwner,
     backends,
     activeBackend,
     addOrConnectBackend,
@@ -200,8 +201,8 @@ export default function SettingsPage() {
           </List>
         </Box>
 
-        {/* Backend Remote Script & Resource Cache Control */}
-        {mode === 'backend' && (
+        {/* Backend Remote Script & Resource Cache Control (Administrators only) */}
+        {mode === 'backend' && isOwner && (
           <Box>
             <Typography variant="subtitle1" fontWeight={600} gutterBottom>
               {t('settings.cacheSection')}

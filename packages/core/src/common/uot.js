@@ -30,11 +30,6 @@ export function parseSingBoxUot(raw) {
   return undefined;
 }
 
-export function buildMihomoUot(uot) {
-  if (!uot || !uot.enabled) return undefined;
-  return true;
-}
-
 /**
  * Apply both `udp-over-tcp` and `udp-over-tcp-version` onto a Mihomo proxy object.
  */

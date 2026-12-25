@@ -46,7 +46,7 @@ function buildApiCatalog(isZh) {
   const uaMembers = [
     { label: 'raw', type: 'property', detail: 'string', info: t('当前请求原始 User-Agent 字符串', 'Raw User-Agent header string') },
     { label: 'parse', type: 'function', detail: '(ua?) => UaInfo', apply: 'parse()', info: t('解析通用客户端 User-Agent', 'Parse universal client User-Agent') },
-    { label: 'parseSingBox', type: 'function', detail: '(ua?) => SingBoxUa', apply: 'parseSingBox()', info: t('解析 Sing-box 客户端 UA（SFM/SFI/SFA/SFT/SFW/SFL）', 'Parse Sing-box official client UA') },
+    { label: 'parseSingBox', type: 'function', detail: '(ua?) => SingBoxUa', apply: 'parseSingBox()', info: t('解析 Sing-box 客户端 UA（SFM/SFI/SFA/SFT/SFW/SFL）', 'Parse Sing-box client UA (SFM/SFI/SFA/SFT/SFW/SFL)') },
     { label: 'parseMihomo', type: 'function', detail: '(ua?) => MihomoUa', apply: 'parseMihomo()', info: t('解析 Mihomo / Clash Verge Rev / FlClash UA', 'Parse Mihomo / Clash Verge Rev / FlClash UA') },
     { label: 'parseSemver', type: 'function', detail: '(ver) => SemVer', apply: 'parseSemver(', info: t('解析语义化版本号', 'Parse a SemVer version string') },
     { label: 'compare', type: 'function', detail: '(v1, v2) => -1 | 0 | 1', apply: 'compare(', info: t('比较两个语义化版本大小', 'Compare two SemVer versions') },
@@ -85,6 +85,7 @@ function buildApiCatalog(isZh) {
     { label: 'ua', type: 'property', detail: 'PlatformUa', info: t('当前平台专属 UA 解析结果对象', 'Parsed platform-specific User-Agent info') },
     { label: 'parseUa', type: 'function', detail: '(uaStr?) => PlatformUa', apply: 'parseUa()', info: t('按当前平台规则解析指定 UA 字符串', 'Parse a User-Agent string with this platform parser') },
     { label: 'version', type: 'property', detail: 'string', info: t('当前生效的目标核心版本号', 'Resolved target core version string') },
+    { label: 'channel', type: 'property', detail: "'stable' | 'testing'", info: t('目标核心版本渠道', 'Target core release channel') },
     { label: 'semver', type: 'property', detail: 'SemVer', info: t('当前版本解析后的 SemVer 对象', 'Parsed SemVer object of resolved version') },
     { label: 'target', type: 'property', detail: "'sing-box' | 'mihomo'", info: t('目标平台标识', 'Target platform identifier') },
   ];
@@ -234,7 +235,7 @@ function inferVarTypes(docText) {
     [/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*lib\.createHttpFetcher\s*\(/g, 'http'],
     [/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*lib\.createGithubFetcher\s*\(/g, 'github'],
     [/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*lib\.createCache\s*\(/g, 'cache'],
-    [/\.(?:map|filter|forEach|find)\s*\(\s*\(?\s*([A-Za-z_$][\w$]*)\s*(?:,|\))/g, 'internalNode'],
+    [/\.(?:map|filter|forEach|find)\s*\(\s*(?:\(\s*)?([A-Za-z_$][\w$]*)\s*(?:,|\)|=>)/g, 'internalNode'],
   ];
   for (const [re, kind] of patterns) {
     let m;
@@ -275,7 +276,7 @@ function buildContextGlobals(scriptKind, isZh) {
       { label: 'request', type: 'variable', detail: 'RequestInfo', info: t('HTTP 请求信息（query / headers / userAgent / ua）', 'HTTP request info') },
       { label: 'response', type: 'variable', detail: 'ResponseWriter', info: t('响应写入器（write / writeCode / setHeader）', 'HTTP response writer') },
       { label: 'ua', type: 'variable', detail: 'UaInfo', info: t('已解析的客户端 User-Agent 对象', 'Parsed client User-Agent') },
-      { label: 'prev', type: 'variable', detail: 'Record<string, any>', info: t('上游管线脚本累积合并的返回结果', 'Merged return values from upstream pipeline scripts') },
+      { label: 'prev', type: 'variable', detail: 'Record<string, any>', info: t('上游 Pipeline 脚本累积合并的返回结果', 'Merged return values from upstream pipeline scripts') },
     ];
   }
 
@@ -314,14 +315,14 @@ function buildSnippets(scriptKind, isZh) {
     {
       label: 'lib.createHttpFetcher.trust',
       type: 'snippet',
-      detail: 'HTTP fetch',
+      detail: t('HTTP 请求', 'HTTP fetch'),
       apply: 'await lib.createHttpFetcher().get("https://example.com").trust().ret()',
       info: t('受控外部 HTTP GET 请求模板', 'Trusted HTTP GET request snippet'),
     },
     {
       label: 'lib.createGithubFetcher.get',
       type: 'snippet',
-      detail: 'GitHub raw',
+      detail: t('GitHub 文件', 'GitHub raw'),
       apply: 'await lib.createGithubFetcher().get().user("owner").repo("repo").branch("main").file("path").ret()',
       info: t('GitHub 原始文件拉取模板', 'GitHub raw file fetch snippet'),
     },
@@ -332,14 +333,14 @@ function buildSnippets(scriptKind, isZh) {
       {
         label: 'mihomo.parse',
         type: 'snippet',
-        detail: 'Mihomo template',
+        detail: t('Mihomo 模板', 'Mihomo template'),
         apply: 'const cfg = lib.yaml.safeLoad(content);\nconst mihomo = lib.createMihomo();\nconst nodes = mihomo.parse([...(cfg?.proxies || [])]);',
         info: t('Mihomo 订阅解析代码片段', 'Mihomo subscription parse snippet'),
       },
       {
         label: 'singbox.parse',
         type: 'snippet',
-        detail: 'Sing-box template',
+        detail: t('Sing-box 模板', 'Sing-box template'),
         apply: 'const cfg = JSON.parse(content);\nconst singbox = lib.createSingBox();\nconst nodes = singbox.parse([...(cfg?.outbounds || [])]);',
         info: t('Sing-box 订阅解析代码片段', 'Sing-box subscription parse snippet'),
       },
@@ -348,8 +349,96 @@ function buildSnippets(scriptKind, isZh) {
   return common;
 }
 
+/**
+ * Extract the member-access chain right before the cursor, safely walking backward across
+ * balanced parentheses/brackets and quoted string literals (such as URLs or option objects).
+ */
+function extractDotAccessBeforeCursor(beforeCursor) {
+  const partialMatch = beforeCursor.match(/\.([A-Za-z_$][\w$]*)?$/);
+  if (!partialMatch) return null;
+  const partial = partialMatch[1] || '';
+  let i = beforeCursor.length - partialMatch[0].length - 1;
+  const endIdx = i + 1;
+
+  while (i >= 0) {
+    const ch = beforeCursor[i];
+    if (ch === ')' || ch === ']') {
+      const closeCh = ch;
+      const openCh = ch === ')' ? '(' : '[';
+      let depth = 1;
+      i -= 1;
+      while (i >= 0 && depth > 0) {
+        const c = beforeCursor[i];
+        if (c === '"' || c === "'" || c === '`') {
+          const quote = c;
+          i -= 1;
+          while (i >= 0) {
+            if (beforeCursor[i] === quote && beforeCursor[i - 1] !== '\\') break;
+            i -= 1;
+          }
+        } else if (c === closeCh) {
+          depth += 1;
+        } else if (c === openCh) {
+          depth -= 1;
+        }
+        i -= 1;
+      }
+      if (depth !== 0) return null;
+      continue;
+    }
+    if (/[A-Za-z0-9_$.]/.test(ch)) {
+      i -= 1;
+      continue;
+    }
+    break;
+  }
+
+  const chain = beforeCursor.slice(i + 1, endIdx).trim();
+  if (!chain || !/^[A-Za-z_$]/.test(chain)) return null;
+  return { chain, partial };
+}
+
+/**
+ * Collapse balanced `(...)` arguments to `()` so chained calls with URLs or objects match cleanly.
+ */
+function collapseCallArgs(chain) {
+  let out = '';
+  let i = 0;
+  while (i < chain.length) {
+    if (chain[i] === '(') {
+      let depth = 1;
+      i += 1;
+      while (i < chain.length && depth > 0) {
+        const c = chain[i];
+        if (c === '"' || c === "'" || c === '`') {
+          const quote = c;
+          i += 1;
+          while (i < chain.length) {
+            if (chain[i] === '\\') {
+              i += 2;
+              continue;
+            }
+            if (chain[i] === quote) break;
+            i += 1;
+          }
+        } else if (c === '(') {
+          depth += 1;
+        } else if (c === ')') {
+          depth -= 1;
+        }
+        i += 1;
+      }
+      out += '()';
+    } else {
+      out += chain[i];
+      i += 1;
+    }
+  }
+  return out.replace(/\s+/g, '');
+}
+
 function resolveMemberCompletions(chainText, scriptKind, docText, catalog) {
-  const cleaned = chainText.trim().replace(/\s+/g, '');
+  const cleaned = collapseCallArgs(chainText);
   if (cleaned === 'lib') return catalog.libMembers;
   if (cleaned === 'lib.yaml') return catalog.yamlMembers;
   if (cleaned === 'lib.ua') return catalog.uaMembers;
@@ -357,7 +446,11 @@ function resolveMemberCompletions(chainText, scriptKind, docText, catalog) {
   if (cleaned === 'lib.label') return catalog.labelMembers;
   if (cleaned === 'lib.search') return catalog.searchMembers;
   if (cleaned === 'lib.base64') return catalog.base64Members;
-  if (cleaned === 'user') return catalog.userMembers;
+  if (cleaned === 'user') {
+    return scriptKind === 'subscribe'
+      ? catalog.userMembers.filter((m) => m.label === 'id')
+      : catalog.userMembers;
+  }
   if (cleaned === 'secret') return catalog.secretMembers;
   if (cleaned === 'logger') return catalog.loggerMembers;
   if (cleaned === 'group') return catalog.groupMembers;
@@ -367,71 +460,103 @@ function resolveMemberCompletions(chainText, scriptKind, docText, catalog) {
   if (cleaned === 'response') {
     return scriptKind === 'subscribe' ? catalog.fetchResponseMembers : catalog.requestResponseMembers;
   }
-  if (cleaned === 'node' || cleaned === 'rawNode' || cleaned === 'n') {
+  if (cleaned === 'rawNode') {
+    return catalog.internalNodeMembers;
+  }
+  if ((cleaned === 'node' || cleaned === 'n') && scriptKind !== 'override') {
     return catalog.internalNodeMembers;
   }
   if (cleaned.endsWith('.nodeMeta') || cleaned === 'nodeMeta') {
     return catalog.nodeMetaMembers;
   }
-  if (/create(?:SingBox|Mihomo)\([^)]*\)$/.test(cleaned)) {
+  if (/create(?:SingBox|Mihomo)\(\)$/.test(cleaned)) {
     return catalog.platformInstanceMembers;
   }
-  if (/createHttpFetcher\([^)]*\)(?:\.[a-zA-Z]+\([^)]*\))*$/.test(cleaned)) {
+  if (/createHttpFetcher\(\)(?:\.[a-zA-Z]+\(\))*$/.test(cleaned)) {
     return catalog.httpFetcherMembers;
   }
-  if (/createGithubFetcher\([^)]*\)(?:\.[a-zA-Z]+\([^)]*\))*$/.test(cleaned)) {
+  if (/createGithubFetcher\(\)(?:\.[a-zA-Z]+\(\))*$/.test(cleaned)) {
     return catalog.githubFetcherMembers;
   }
-  if (/createCache\([^)]*\)(?:\.[a-zA-Z]+\([^)]*\))*$/.test(cleaned)) {
+  if (/createCache\(\)(?:\.[a-zA-Z]+\(\))*$/.test(cleaned)) {
     return catalog.cacheMembers;
   }
 
-  // Local variable type inference
-  const rootVar = cleaned.split('.')[0];
-  if (rootVar === cleaned) {
-    const inferred = inferVarTypes(docText).get(rootVar);
+  // Local variable type inference (including chained calls like `http.get("...").`)
+  const segments = cleaned.split('.');
+  const rootVar = segments[0];
+  const inferred = inferVarTypes(docText).get(rootVar);
+  if (segments.length === 1) {
     if (inferred === 'platform') return catalog.platformInstanceMembers;
     if (inferred === 'http') return catalog.httpFetcherMembers;
     if (inferred === 'github') return catalog.githubFetcherMembers;
     if (inferred === 'cache') return catalog.cacheMembers;
     if (inferred === 'internalNode') return catalog.internalNodeMembers;
+  } else {
+    const tail = segments.slice(1);
+    if (inferred === 'http' && tail.every((s) => /^[a-zA-Z]+\(\)$/.test(s))) {
+      return catalog.httpFetcherMembers;
+    }
+    if (inferred === 'github' && tail.every((s) => /^[a-zA-Z]+\(\)$/.test(s))) {
+      return catalog.githubFetcherMembers;
+    }
+    if (inferred === 'cache' && tail.every((s) => /^[a-zA-Z]+\(\)$/.test(s))) {
+      return catalog.cacheMembers;
+    }
   }
 
   return null;
 }
 
 function buildHoverIndex(scriptKind, catalog, isZh) {
-  const index = new Map();
-  const addAll = (items, prefix = '') => {
+  const qualified = new Map();
+  const unqualified = new Map();
+  const addGroup = (items, prefixes = [], { addUnqualified = true } = {}) => {
+    const prefixList = Array.isArray(prefixes) ? prefixes : prefixes ? [prefixes] : [];
     for (const item of items) {
-      const key = prefix ? `${prefix}.${item.label}` : item.label;
-      if (!index.has(key)) index.set(key, item);
-      if (!index.has(item.label)) index.set(item.label, item);
+      for (const prefix of prefixList) {
+        const key = `${prefix}.${item.label}`;
+        if (!qualified.has(key)) qualified.set(key, item);
+      }
+      if (addUnqualified && !unqualified.has(item.label)) {
+        unqualified.set(item.label, item);
+      }
     }
   };
-  addAll(buildContextGlobals(scriptKind, isZh));
-  addAll(catalog.libMembers, 'lib');
-  addAll(catalog.yamlMembers, 'lib.yaml');
-  addAll(catalog.uaMembers, 'lib.ua');
-  addAll(catalog.labelMembers, 'lib.label');
-  addAll(catalog.searchMembers, 'lib.search');
-  addAll(catalog.base64Members, 'lib.base64');
-  addAll(catalog.platformInstanceMembers);
-  addAll(catalog.httpFetcherMembers);
-  addAll(catalog.githubFetcherMembers);
-  addAll(catalog.cacheMembers);
-  addAll(catalog.nodeMetaMembers, 'nodeMeta');
-  addAll(catalog.internalNodeMembers, 'node');
-  addAll(catalog.userMembers, 'user');
-  addAll(catalog.secretMembers, 'secret');
-  addAll(catalog.loggerMembers, 'logger');
-  addAll(
+  addGroup(buildContextGlobals(scriptKind, isZh));
+  addGroup(catalog.libMembers, 'lib');
+  addGroup(catalog.yamlMembers, 'lib.yaml');
+  addGroup(catalog.uaMembers, 'lib.ua');
+  addGroup(catalog.semverMembers, 'lib.semver');
+  addGroup(catalog.labelMembers, 'lib.label');
+  addGroup(catalog.searchMembers, 'lib.search');
+  addGroup(catalog.base64Members, 'lib.base64');
+  addGroup(catalog.platformInstanceMembers, ['platform', 'singbox', 'mihomo']);
+  addGroup(catalog.httpFetcherMembers, 'http');
+  addGroup(catalog.githubFetcherMembers, 'github');
+  addGroup(catalog.cacheMembers, 'cache');
+  addGroup(catalog.nodeMetaMembers, 'nodeMeta');
+  if (scriptKind !== 'override') {
+    addGroup(catalog.internalNodeMembers, ['node', 'internalNode']);
+  }
+  addGroup(catalog.internalNodeMembers, 'rawNode', { addUnqualified: false });
+  addGroup(
+    scriptKind === 'subscribe'
+      ? catalog.userMembers.filter((m) => m.label === 'id')
+      : catalog.userMembers,
+    'user',
+  );
+  addGroup(catalog.secretMembers, 'secret');
+  addGroup(catalog.loggerMembers, 'logger');
+  addGroup(
     scriptKind === 'subscribe' ? catalog.fetchResponseMembers : catalog.requestResponseMembers,
     'response',
   );
-  addAll(catalog.subscriptionMetaMembers, 'subscription');
-  addAll(catalog.requestObjMembers, 'request');
-  return index;
+  addGroup(catalog.subscriptionMetaMembers, 'subscription');
+  addGroup(catalog.requestObjMembers, 'request');
+  addGroup(catalog.parsedUaMembers, ['ua', 'request.ua']);
+  addGroup(catalog.groupMembers, 'group');
+  return { qualified, unqualified };
 }
 
 /**
@@ -448,19 +573,24 @@ export function createSubScriptIdeExtensions({ scriptKind = 'subscribe', lang = 
     const line = context.state.doc.lineAt(context.pos);
     const beforeCursor = line.text.slice(0, context.pos - line.from);
 
-    // 1. Member access completion after dot: e.g. `lib.ya` or `mihomo.` or `n.nodeMeta.`
-    const dotMatch = beforeCursor.match(/([A-Za-z_$][\w$()."'`]*?(?:\.[A-Za-z_$][\w$()."'`]*?)*)\.([A-Za-z_$][\w$]*)?$/);
-    if (dotMatch) {
-      const chain = dotMatch[1];
-      const partial = dotMatch[2] || '';
-      const options = resolveMemberCompletions(chain, scriptKind, context.state.doc.toString(), catalog);
+    // 1. Member access completion after dot: e.g. `lib.ya`, `mihomo.`, `n.nodeMeta.`, or chained calls
+    const dotAccess = extractDotAccessBeforeCursor(beforeCursor);
+    if (dotAccess) {
+      const options = resolveMemberCompletions(
+        dotAccess.chain,
+        scriptKind,
+        context.state.doc.toString(),
+        catalog,
+      );
       if (options && options.length > 0) {
         return {
-          from: context.pos - partial.length,
+          from: context.pos - dotAccess.partial.length,
           options,
           validFor: /^[A-Za-z_$][\w$]*$/,
         };
       }
+      // Do not fall through and overwrite `unknownObj.` with top-level globals/snippets
+      return null;
     }
 
     // 2. Top-level context variables & snippets
@@ -486,8 +616,22 @@ export function createSubScriptIdeExtensions({ scriptKind = 'subscribe', lang = 
     if (start === end) return null;
 
     const fullToken = text.slice(start, end);
-    const lastSegment = fullToken.split('.').pop();
-    const doc = hoverIndex.get(fullToken) || hoverIndex.get(lastSegment);
+    const parts = fullToken.split('.');
+    const lastSegment = parts[parts.length - 1];
+    let doc = hoverIndex.qualified.get(fullToken);
+    if (!doc && parts.length >= 2) {
+      const qualifier = parts[parts.length - 2];
+      const inferredKind = inferVarTypes(view.state.doc.toString()).get(qualifier);
+      if (inferredKind) {
+        doc = hoverIndex.qualified.get(`${inferredKind}.${lastSegment}`);
+      }
+      if (!doc) {
+        doc = hoverIndex.qualified.get(`${qualifier}.${lastSegment}`);
+      }
+    }
+    if (!doc) {
+      doc = hoverIndex.unqualified.get(fullToken) || hoverIndex.unqualified.get(lastSegment);
+    }
     if (!doc) return null;
 
     return {

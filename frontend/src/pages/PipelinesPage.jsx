@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Box,
   Button,
@@ -30,6 +30,7 @@ import SaveIcon from '@mui/icons-material/Save';
 import { useTranslation } from 'react-i18next';
 import { filterByQuery, sortItemsByLabels } from '@subscript/core';
 import { useApp } from '../context/AppContext.jsx';
+import { NO_PM_SLOT_PROPS } from '../utils/uiHelpers.js';
 import AppDialog from '../components/AppDialog.jsx';
 import ResizableTable from '../components/ResizableTable.jsx';
 import DialogHeader from '../components/DialogHeader.jsx';
@@ -55,7 +56,7 @@ export default function PipelinesPage() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [name, setName] = useState('');
-  const [kind, setKind] = useState('request'); // 'request' | 'override'
+  const [kind, setKind] = useState('request'); // 'request' | 'node_group' | 'node' | 'subscribe' | 'override'
   const [description, setDescription] = useState('');
   const [labels, setLabels] = useState({});
   const [steps, setSteps] = useState([]);
@@ -69,6 +70,16 @@ export default function PipelinesPage() {
   const [draggingIdx, setDraggingIdx] = useState(null);
   const [dropTarget, setDropTarget] = useState({ idx: null, pos: 'before' });
   const [lastDroppedKey, setLastDroppedKey] = useState(null);
+  const flashTimerRef = useRef(null);
+
+  useEffect(() => () => clearTimeout(flashTimerRef.current), []);
+
+  const triggerDropFlash = useCallback((key) => {
+    if (!key) return;
+    clearTimeout(flashTimerRef.current);
+    setLastDroppedKey(key);
+    flashTimerRef.current = setTimeout(() => setLastDroppedKey(null), 650);
+  }, []);
 
   // End-user configuration page preview dialog (request Pipelines only)
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -153,20 +164,23 @@ export default function PipelinesPage() {
     setOpen(true);
   };
 
-  const handlePreviewSchema = async ({ pipelineId, draftSteps, title }) => {
-    try {
-      const res = await request('/api/pipelines/preview-schema', {
-        method: 'POST',
-        body: pipelineId ? { pipelineId } : { steps: draftSteps },
-      });
-      setPreviewTitle(title || t('pipelines.previewConfigTitle'));
-      setPreviewScripts(res.scripts || []);
-      setPreviewValues({});
-      setPreviewOpen(true);
-    } catch (err) {
-      notify(err.message, 'error');
-    }
-  };
+  const handlePreviewSchema = useCallback(
+    async ({ pipelineId, draftSteps, title }) => {
+      try {
+        const res = await request('/api/pipelines/preview-schema', {
+          method: 'POST',
+          body: pipelineId ? { pipelineId } : { steps: draftSteps },
+        });
+        setPreviewTitle(title || t('pipelines.previewConfigTitle'));
+        setPreviewScripts(res.scripts || []);
+        setPreviewValues({});
+        setPreviewOpen(true);
+      } catch (err) {
+        notify(err.message, 'error');
+      }
+    },
+    [request, notify, t],
+  );
 
   const handleSave = async () => {
     try {
@@ -238,10 +252,7 @@ export default function PipelinesPage() {
       copy.splice(target, 0, moved);
       return copy;
     });
-    if (movedId) {
-      setLastDroppedKey(movedId);
-      setTimeout(() => setLastDroppedKey(null), 650);
-    }
+    triggerDropFlash(movedId);
   };
 
   // Pointer drag-and-drop finalization for smooth step insertion
@@ -259,17 +270,14 @@ export default function PipelinesPage() {
           copy.splice(Math.max(0, Math.min(copy.length, targetIdx)), 0, moved);
           return copy;
         });
-        if (movedId) {
-          setLastDroppedKey(movedId);
-          setTimeout(() => setLastDroppedKey(null), 650);
-        }
+        triggerDropFlash(movedId);
       }
       setDraggingIdx(null);
       setDropTarget({ idx: null, pos: 'before' });
     };
     window.addEventListener('pointerup', handlePointerUp);
     return () => window.removeEventListener('pointerup', handlePointerUp);
-  }, [draggingIdx, dropTarget, steps]);
+  }, [draggingIdx, dropTarget, steps, triggerDropFlash]);
 
   const columns = useMemo(
     () => [
@@ -368,7 +376,7 @@ export default function PipelinesPage() {
         ),
       },
     ],
-    [t, resolveStepName, handleDelete],
+    [t, resolveStepName, handlePreviewSchema, handleDelete],
   );
 
   return (
@@ -398,7 +406,7 @@ export default function PipelinesPage() {
                   size="small"
                   fullWidth
                   required
-                  autoComplete="off"
+                  slotProps={NO_PM_SLOT_PROPS}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
@@ -430,7 +438,7 @@ export default function PipelinesPage() {
               label={t('common.description')}
               size="small"
               fullWidth
-              autoComplete="off"
+              slotProps={NO_PM_SLOT_PROPS}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />

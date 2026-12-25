@@ -118,9 +118,12 @@ export function loadConfig(overrides = {}) {
       merged.allowUserPrivateProxy !== undefined
         ? Boolean(merged.allowUserPrivateProxy)
         : process.env.SUBSCRIPT_ALLOW_USER_PRIVATE_PROXY === 'true',
-    subscriptionSchedulerIntervalMs:
-      merged.subscriptionSchedulerIntervalMs !== undefined
-        ? Number(merged.subscriptionSchedulerIntervalMs)
-        : Number(process.env.SUBSCRIPT_SCHEDULER_INTERVAL_MS ?? 30000),
+    subscriptionSchedulerIntervalMs: (() => {
+      const raw =
+        merged.subscriptionSchedulerIntervalMs !== undefined
+          ? Number(merged.subscriptionSchedulerIntervalMs)
+          : Number(process.env.SUBSCRIPT_SCHEDULER_INTERVAL_MS ?? 30000);
+      return Number.isFinite(raw) ? raw : 30000;
+    })(),
   };
 }

@@ -253,6 +253,47 @@ export function parseMihomoNode(obj) {
  * into internal canonical nodes (`{ name, type, config, overrides, anonymousOverrides, nodeMeta }`).
  * Designed for use by `lib.createSingBox().parse(...)` inside subscription scripts.
  */
+const URI_SCHEME_RE = /^(ss|vmess|vless|trojan|hysteria2|hy2|tuic|socks5?|https?):\/\//i;
+
+function extractSingBoxList(raw) {
+  if (Array.isArray(raw)) return raw;
+  const outbounds = Array.isArray(raw?.outbounds) ? raw.outbounds : null;
+  const endpoints = Array.isArray(raw?.endpoints) ? raw.endpoints : null;
+  if (outbounds || endpoints) return [...(outbounds || []), ...(endpoints || [])];
+  return [raw];
+}
+
+function extractMihomoList(raw) {
+  if (Array.isArray(raw)) return raw;
+  const proxies = Array.isArray(raw?.proxies) ? raw.proxies : null;
+  const groups = Array.isArray(raw?.['proxy-groups']) ? raw['proxy-groups'] : null;
+  if (proxies || groups) return [...(proxies || []), ...(groups || [])];
+  return [raw];
+}
+
+function extractUriLines(text) {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const hasScheme = (arr) => arr.some((l) => URI_SCHEME_RE.test(l));
+  if (hasScheme(lines)) return { lines, isUri: true };
+
+  const compactB64 = lines.join('');
+  if (compactB64.length >= 16 && /^[A-Za-z0-9+/=_-]+$/.test(compactB64)) {
+    try {
+      const decodedLines = decodeBase64Flexible(compactB64)
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (hasScheme(decodedLines)) return { lines: decodedLines, isUri: true };
+    } catch {
+      // ignore
+    }
+  }
+  return { lines, isUri: false };
+}
+
 export function parseSingBoxNodes(input) {
   let raw = input;
   if (typeof raw === 'string') {
@@ -261,11 +302,7 @@ export function parseSingBoxNodes(input) {
     raw = JSON.parse(trimmed);
   }
   if (!raw || typeof raw !== 'object') return [];
-  const list = Array.isArray(raw)
-    ? raw
-    : raw.outbounds || raw.endpoints
-      ? [...(raw.outbounds || []), ...(raw.endpoints || [])]
-      : [raw];
+  const list = extractSingBoxList(raw);
 
   const out = [];
   for (const item of list) {
@@ -291,11 +328,7 @@ export function parseMihomoNodes(input) {
     raw = yaml.load(trimmed);
   }
   if (!raw || typeof raw !== 'object') return [];
-  const list = Array.isArray(raw)
-    ? raw
-    : raw.proxies || raw['proxy-groups']
-      ? [...(raw.proxies || []), ...(raw['proxy-groups'] || [])]
-      : [raw];
+  const list = extractMihomoList(raw);
 
   const out = [];
   for (const item of list) {
@@ -350,31 +383,8 @@ export function detectSubscriptionFormat(rawText) {
   }
 
   // 2. Proxy URI list (plain or single/multiline base64 encoded)
-  const lines = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const hasUriScheme = (arr) =>
-    arr.some((l) => /^(ss|vmess|vless|trojan|hysteria2|hy2|tuic|socks5?|https?):\/\//i.test(l));
-
-  if (hasUriScheme(lines)) {
+  if (extractUriLines(text).isUri) {
     return 'uri';
-  }
-
-  const compactB64 = lines.join('');
-  if (compactB64.length >= 16 && /^[A-Za-z0-9+/=_-]+$/.test(compactB64)) {
-    try {
-      const decoded = decodeBase64Flexible(compactB64).trim();
-      const decodedLines = decoded
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      if (hasUriScheme(decodedLines)) {
-        return 'uri';
-      }
-    } catch {
-      // ignore
-    }
   }
 
   // 3. Mihomo / Clash YAML
@@ -488,7 +498,7 @@ export function parseImportText(rawText, options = {}) {
       });
       return { nodes, warnings };
     } catch (err) {
-      warnings.push(`Internal JSON parse error: ${err.message}`);
+      warnings.push(`Invalid JSON format: ${err.message}`);
       return { nodes, warnings };
     }
   }
@@ -514,11 +524,7 @@ export function parseImportText(rawText, options = {}) {
         }
       }
 
-      const list = Array.isArray(parsed)
-        ? parsed
-        : parsed.outbounds || parsed.endpoints
-          ? [...(parsed.outbounds || []), ...(parsed.endpoints || [])]
-          : [parsed];
+      const list = extractSingBoxList(parsed);
       list.forEach((item, idx) => {
         if (item && typeof item === 'object' && item.type) {
           pushCandidate(parseSingBoxNode(item), item.tag || `JSON#${idx + 1}`);
@@ -536,34 +542,8 @@ export function parseImportText(rawText, options = {}) {
 
   // 2. Proxy URI lines (or base64-encoded subscription list)
   if (format === 'uri' || format === 'auto') {
-    let candidateLines = text
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-
-    const hasUriScheme = (lines) =>
-      lines.some((l) => /^(ss|vmess|vless|trojan|hysteria2|hy2|tuic|socks5?|https?):\/\//i.test(l));
-
-    const compactB64 = candidateLines.join('');
-    if (
-      !hasUriScheme(candidateLines) &&
-      compactB64.length >= 16 &&
-      /^[A-Za-z0-9+/=_-]+$/.test(compactB64)
-    ) {
-      try {
-        const decodedLines = decodeBase64Flexible(compactB64)
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean);
-        if (hasUriScheme(decodedLines)) {
-          candidateLines = decodedLines;
-        }
-      } catch {
-        // ignore
-      }
-    }
-
-    if (format === 'uri' || hasUriScheme(candidateLines)) {
+    const { lines: candidateLines, isUri } = extractUriLines(text);
+    if (format === 'uri' || isUri) {
       candidateLines.forEach((line, idx) => {
         try {
           const parsed = parseSingleUri(line);
@@ -581,11 +561,7 @@ export function parseImportText(rawText, options = {}) {
     try {
       const parsed = yaml.load(text);
       if (parsed && typeof parsed === 'object') {
-        const list = Array.isArray(parsed)
-          ? parsed
-          : parsed.proxies || parsed['proxy-groups']
-            ? [...(parsed.proxies || []), ...(parsed['proxy-groups'] || [])]
-            : [parsed];
+        const list = extractMihomoList(parsed);
         list.forEach((item, idx) => {
           if (item && typeof item === 'object' && item.type) {
             pushCandidate(parseMihomoNode(item), item.name || `YAML#${idx + 1}`);

@@ -13,7 +13,7 @@ import { validateLabels } from '@subscript/core';
 import { PIPELINE_KINDS } from '../db/database.js';
 import { inspectScriptConfigure, executeScriptPipeline } from '../sandbox/runner.js';
 import { resolveScriptSource } from '../sandbox/remoteScript.js';
-import { canModifyOwnedRow, resolveOwnerId, resolveOptionalLabels } from './helpers.js';
+import { canModifyOwnedRow, isOwnerUser, resolveOwnerId, resolveOptionalLabels } from './helpers.js';
 
 async function inspectPipelineScriptsSchema(scripts, db, config) {
   const result = [];
@@ -44,13 +44,14 @@ async function inspectPipelineScriptsSchema(scripts, db, config) {
   return result;
 }
 
-function validatePipelineSteps(db, kind, steps) {
+function validatePipelineSteps(db, user, kind, steps) {
   if (!Array.isArray(steps)) {
     return { valid: false, error: 'steps must be an array' };
   }
   const normalized = [];
-  const checkOverride = db.raw.prepare(`SELECT id FROM overrides WHERE id = ?`);
-  const checkScript = db.raw.prepare(`SELECT id, script_type FROM scripts WHERE id = ?`);
+  const isOwner = isOwnerUser(user);
+  const checkOverride = db.raw.prepare(`SELECT id, owner_id FROM overrides WHERE id = ?`);
+  const checkScript = db.raw.prepare(`SELECT id, owner_id, script_type FROM scripts WHERE id = ?`);
 
   for (const s of steps) {
     const refId = String(s?.scriptId || s?.overrideId || s?.id || '').trim();
@@ -64,18 +65,18 @@ function validatePipelineSteps(db, kind, steps) {
 
     if (kind === 'override') {
       const found = checkOverride.get(refId);
-      if (!found) {
+      if (!found || (found.owner_id !== null && found.owner_id !== user.id && !isOwner)) {
         return {
           valid: false,
-          error: `Override "${refId}" not found; an override Pipeline may only contain named overrides`,
+          error: `Override "${refId}" not found or not accessible`,
         };
       }
     } else {
       const found = checkScript.get(refId);
-      if (!found) {
+      if (!found || !db.isScriptAccessible(user, found)) {
         return {
           valid: false,
-          error: `Script "${refId}" not found; a "${kind}" Pipeline may only contain named "${kind}" scripts`,
+          error: `Script "${refId}" not found or not accessible`,
         };
       }
       if ((found.script_type || 'request') !== kind) {
@@ -130,7 +131,7 @@ export function registerPipelineRoutes(app, { db, auth, config }) {
     const labelRes = validateLabels(labels);
     if (!labelRes.valid) return reply.code(400).send({ error: labelRes.errors.join('; ') });
 
-    const stepRes = validatePipelineSteps(db, kind, steps);
+    const stepRes = validatePipelineSteps(db, request.user, kind, steps);
     if (!stepRes.valid) return reply.code(400).send({ error: stepRes.error });
 
     const ownerId = resolveOwnerId(request.user, scope);
@@ -184,7 +185,7 @@ export function registerPipelineRoutes(app, { db, auth, config }) {
     if (!labelRes.valid) return reply.code(400).send({ error: labelRes.error });
 
     const rawSteps = Array.isArray(steps) ? steps : JSON.parse(row.steps_json || '[]');
-    const stepRes = validatePipelineSteps(db, nextKind, rawSteps);
+    const stepRes = validatePipelineSteps(db, request.user, nextKind, rawSteps);
     if (!stepRes.valid) return reply.code(400).send({ error: stepRes.error });
 
     const cleanDesc = String(description ?? row.description);
@@ -229,7 +230,9 @@ export function registerPipelineRoutes(app, { db, auth, config }) {
       for (const st of steps) {
         if (st.enabled === false) continue;
         const r = stmt.get(String(st.scriptId || st.id || ''));
-        if (r) scriptRecords.push({ ...db.hydrateScript(r), enabled: true });
+        if (r && db.isScriptAccessible(request.user, r)) {
+          scriptRecords.push({ ...db.hydrateScript(r), enabled: true });
+        }
       }
     }
 

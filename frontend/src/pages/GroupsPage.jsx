@@ -31,7 +31,12 @@ import {
 } from '@subscript/core';
 import { useApp } from '../context/AppContext.jsx';
 import { localDb } from '../services/localDb.js';
-import { extractOverrideBinding } from '../utils/uiHelpers.js';
+import {
+  NO_PM_SLOT_PROPS,
+  extractOverrideBinding,
+  formatSourceModeLabel,
+  formatSubscriptionFormatLabel,
+} from '../utils/uiHelpers.js';
 import AppDialog from '../components/AppDialog.jsx';
 import ResizableTable from '../components/ResizableTable.jsx';
 import DialogHeader from '../components/DialogHeader.jsx';
@@ -156,15 +161,39 @@ export default function GroupsPage() {
   );
 
   const openGroupPreview = useCallback(
-    (groupName, staticIds, selector) => {
-      const resolved = resolveGroupNodes(staticIds, selector);
+    async (groupName, staticIds, selector, subIds = []) => {
+      const resolved = [...resolveGroupNodes(staticIds, selector)];
+      if (isBackend && Array.isArray(subIds) && subIds.length > 0) {
+        try {
+          const results = await Promise.all(
+            subIds.map((sid) =>
+              request('/api/sources/preview', {
+                method: 'POST',
+                body: { sourceId: sid, bypassCache: false },
+              }).catch(() => ({ nodes: [] })),
+            ),
+          );
+          const seen = new Set(resolved.map((n) => n.id));
+          for (const res of results) {
+            for (const n of res.nodes || []) {
+              const nid = n.nodeMeta?.id || n.id;
+              if (!nid || !seen.has(nid)) {
+                if (nid) seen.add(nid);
+                resolved.push(n);
+              }
+            }
+          }
+        } catch (err) {
+          notify(err.message, 'error');
+        }
+      }
       setPreviewState({
         open: true,
         title: t('groups.previewTitle', { name: groupName || t('nav.groups') }),
         nodes: resolved,
       });
     },
-    [resolveGroupNodes, t],
+    [resolveGroupNodes, isBackend, request, notify, t],
   );
 
   const openCreate = useCallback(() => {
@@ -179,13 +208,19 @@ export default function GroupsPage() {
     setDialogOpen(true);
   }, []);
 
+  const editableSelectedCount = useMemo(
+    () => groups.filter((g) => selectedIds.includes(g.id) && g.canEdit !== false).length,
+    [groups, selectedIds],
+  );
+
   const handleBatchDelete = useCallback(async () => {
-    if (selectedIds.length === 0) return;
-    if (!window.confirm(t('common.batchDeleteConfirm', { count: selectedIds.length }))) return;
+    const deletable = groups.filter((g) => selectedIds.includes(g.id) && g.canEdit !== false);
+    if (deletable.length === 0) return;
+    if (!window.confirm(t('common.batchDeleteConfirm', { count: deletable.length }))) return;
     try {
-      for (const id of selectedIds) {
-        if (isBackend) await request(`/api/groups/${id}`, { method: 'DELETE' });
-        else await localDb.remove('groups', id);
+      for (const g of deletable) {
+        if (isBackend) await request(`/api/groups/${g.id}`, { method: 'DELETE' });
+        else await localDb.remove('groups', g.id);
       }
       setSelectedIds([]);
       notify(t('common.deleted'), 'success');
@@ -193,14 +228,14 @@ export default function GroupsPage() {
     } catch (err) {
       notify(err.message, 'error');
     }
-  }, [selectedIds, isBackend, request, notify, t, loadData]);
+  }, [groups, selectedIds, isBackend, request, notify, t, loadData]);
 
   useEffect(() => {
     setToolbarContent(
       <TableToolbar
         search={search}
         onSearchChange={setSearch}
-        selectedCount={selectedIds.length}
+        selectedCount={editableSelectedCount}
         onBatchDelete={handleBatchDelete}
       >
         <Button size="small" variant="contained" startIcon={<AddIcon fontSize="small" />} onClick={openCreate}>
@@ -209,7 +244,7 @@ export default function GroupsPage() {
       </TableToolbar>,
     );
     return () => setToolbarContent(null);
-  }, [setToolbarContent, t, search, openCreate, selectedIds.length, handleBatchDelete]);
+  }, [setToolbarContent, t, search, openCreate, editableSelectedCount, handleBatchDelete]);
 
   const updateGroupTargetBinding = (targetId, patch) => {
     setGroupOverrides((prev) => {
@@ -280,10 +315,23 @@ export default function GroupsPage() {
       sources.map((s) => ({
         id: s.id,
         label: s.name,
-        sublabel: s.format || s.mode,
+        sublabel: s.format
+          ? formatSubscriptionFormatLabel(s.format, t)
+          : formatSourceModeLabel(s.mode, t),
         labels: s.labels || {},
       })),
-    [sources],
+    [sources, t],
+  );
+
+  const groupScriptPreviewContext = useMemo(
+    () => ({
+      group: { id: editing?.id || 'preview', name: name || 'Preview', labels },
+      nodes: resolveGroupNodes(nodeIds, labelSelector),
+      groups,
+      overrides,
+      overridePipelines,
+    }),
+    [editing?.id, name, labels, resolveGroupNodes, nodeIds, labelSelector, groups, overrides, overridePipelines],
   );
 
   const nodeBubbleItems = useMemo(
@@ -370,7 +418,14 @@ export default function GroupsPage() {
               <IconButton
                 size="small"
                 color="primary"
-                onClick={() => openGroupPreview(g.name, g.staticNodeIds || g.nodeIds || [], g.labelSelector)}
+                onClick={() =>
+                  openGroupPreview(
+                    g.name,
+                    g.staticNodeIds || g.nodeIds || [],
+                    g.labelSelector,
+                    g.subscriptionIds || [],
+                  )
+                }
               >
                 <VisibilityIcon fontSize="small" />
               </IconButton>
@@ -430,7 +485,7 @@ export default function GroupsPage() {
               fullWidth
               size="small"
               required
-              autoComplete="off"
+              slotProps={NO_PM_SLOT_PROPS}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -443,8 +498,11 @@ export default function GroupsPage() {
                 <Button
                   size="small"
                   startIcon={<VisibilityIcon fontSize="small" />}
-                  onClick={() => openGroupPreview(name, nodeIds, labelSelector)}
-                  disabled={resolveGroupNodes(nodeIds, labelSelector).length === 0}
+                  onClick={() => openGroupPreview(name, nodeIds, labelSelector, subscriptionIds)}
+                  disabled={
+                    subscriptionIds.length === 0 &&
+                    resolveGroupNodes(nodeIds, labelSelector).length === 0
+                  }
                 >
                   {t('common.preview')}
                 </Button>
@@ -614,13 +672,7 @@ export default function GroupsPage() {
                   scripts={groupScripts}
                   pipelines={groupPipelines}
                   onScriptCreated={loadData}
-                  previewContext={{
-                    group: { id: editing?.id || 'preview', name: name || 'Preview', labels },
-                    nodes: resolveGroupNodes(nodeIds, labelSelector),
-                    groups,
-                    overrides,
-                    overridePipelines,
-                  }}
+                  previewContext={groupScriptPreviewContext}
                 />
               </Box>
             )}
@@ -662,12 +714,17 @@ export default function GroupsPage() {
         onSaved={async (created) => {
           await loadData();
           if (created?.id) {
-            const curr = extractOverrideBinding(groupOverrides[created.target]);
-            if (!curr.overrideIds.includes(created.id)) {
-              updateGroupTargetBinding(created.target, {
-                overrideIds: [...curr.overrideIds, created.id],
-              });
-            }
+            setGroupOverrides((prev) => {
+              const curr = extractOverrideBinding(prev[created.target]);
+              if (curr.overrideIds.includes(created.id)) return prev;
+              return {
+                ...prev,
+                [created.target]: {
+                  ...curr,
+                  overrideIds: [...curr.overrideIds, created.id],
+                },
+              };
+            });
           }
         }}
       />

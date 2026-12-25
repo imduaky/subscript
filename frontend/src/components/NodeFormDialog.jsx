@@ -11,8 +11,6 @@ import {
   IconButton,
   InputLabel,
   MenuItem,
-  Modal,
-  Paper,
   Select,
   Stack,
   Switch,
@@ -45,6 +43,7 @@ import LabelEditor from './LabelEditor.jsx';
 import OverrideFormDialog, { OVERRIDE_TEMPLATES } from './OverrideFormDialog.jsx';
 import ScriptBindingPicker from './ScriptBindingPicker.jsx';
 import CodeWorkspaceDialog from './CodeWorkspaceDialog.jsx';
+import SidePanelModal from './SidePanelModal.jsx';
 import { buildConversionPreview } from './ConversionPreviewDialog.jsx';
 import NodeTypePicker from './node-form/NodeTypePicker.jsx';
 import NodeProtocolFields from './node-form/NodeProtocolFields.jsx';
@@ -58,7 +57,6 @@ import {
   parseMemberKey,
   serializeAnonEntry,
 } from './node-form/nodeFormUtils.js';
-import '../styles/sidepanel.css';
 
 /**
  * Node Create/Edit Dialog:
@@ -117,9 +115,16 @@ export default function NodeFormDialog({
       setDraft(buildInitialDraft(initialNode));
       setErrorMsg('');
       setOpenPanels([]);
+      setPreviewTarget('internal');
+      setPreviewChannel('stable');
+      setPreviewVersion('');
+      setPreviewEnableOverride(true);
       setAnonDraftLists({});
       setAnonParseErrors({});
       setAnonModeByTarget({});
+      setCreateOvOpen(false);
+      setMemberPickerOpen(false);
+      setAnonOvEditor({ open: false, targetId: '', index: 0 });
     }
   }, [open, initialNode]);
 
@@ -446,160 +451,121 @@ export default function NodeFormDialog({
     },
   };
 
+  const nodeScriptPreviewContext = useMemo(
+    () => ({
+      node: { ...draft, name: draft.name?.trim() || 'Preview-Node' },
+      groups: allGroups,
+      overrides: allOverrides,
+      overridePipelines: allOverridePipelines,
+    }),
+    [draft, allGroups, allOverrides, allOverridePipelines],
+  );
+
+  const anonOvPreviewContext = useMemo(
+    () => ({
+      node: { ...draft, name: draft.name?.trim() || 'Preview-Node' },
+      targetPlatform: anonOvEditor.targetId || 'sing-box',
+      groups: allGroups,
+      overrides: allOverrides,
+      overridePipelines: allOverridePipelines,
+    }),
+    [draft, anonOvEditor.targetId, allGroups, allOverrides, allOverridePipelines],
+  );
+
   const isChoosingType = !initialNode && step === 'choose-type';
-  const mobileActivePanelId =
-    isMobile && !isChoosingType && openPanels.length > 0
-      ? openPanels[openPanels.length - 1]
-      : null;
-  const mobileActivePanel = mobileActivePanelId
-    ? renderNodeSidePanel(mobileActivePanelId, sidePanelCtx)
-    : null;
+  const renderedPanels = isChoosingType
+    ? []
+    : openPanels
+        .map((pid) => {
+          const rendered = renderNodeSidePanel(pid, sidePanelCtx);
+          return rendered ? { id: pid, ...rendered } : null;
+        })
+        .filter(Boolean);
 
   return (
     <>
-      <Modal
+      <SidePanelModal
         open={open}
-        disableAutoFocus
-        disableRestoreFocus
-        disableEscapeKeyDown
-        onClose={(_, reason) => {
-          if (reason === 'backdropClick' || reason === 'escapeKeyDown') return;
-          onClose();
-        }}
-        sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+        onClose={onClose}
+        isMobile={isMobile}
+        panels={renderedPanels}
+        onClosePanel={closePanel}
+        showSidePanels={!isChoosingType}
       >
-        <Box className="subscript-dialog-workspace" tabIndex={-1}>
-          {/* Desktop multi-window side panel stack (never mounted on mobile) */}
-          {!isMobile && !isChoosingType && (
-            <Box className={`subscript-side-stack ${openPanels.length > 0 ? 'has-panels' : ''}`}>
-              {openPanels.map((pid) => {
-                const rendered = renderNodeSidePanel(pid, sidePanelCtx);
-                if (!rendered) return null;
-                return (
-                  <Paper key={pid} elevation={10} className="subscript-side-window">
-                    <Box
-                      sx={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        px: 2,
-                        py: 1,
-                        borderBottom: '1px solid',
-                        borderColor: 'divider',
-                      }}
-                    >
-                      <Typography variant="subtitle2" fontWeight={600}>
-                        {rendered.title}
-                      </Typography>
-                      <IconButton size="small" onClick={() => closePanel(pid)}>
-                        <CloseIcon fontSize="small" />
-                      </IconButton>
-                    </Box>
-                    <Box sx={{ p: 2, overflowY: 'auto', maxHeight: '60vh' }}>{rendered.body}</Box>
-                  </Paper>
-                );
-              })}
+        {isChoosingType ? (
+          <>
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                px: 2.5,
+                py: 1.4,
+                borderBottom: '1px solid',
+                borderColor: 'divider',
+              }}
+            >
+              <Typography variant="h6">{t('nodes.chooseTypeTitle')}</Typography>
+              <IconButton size="small" onClick={onClose}>
+                <CloseIcon fontSize="small" />
+              </IconButton>
             </Box>
-          )}
-
-          {/* Main Dialog Card */}
-          <Paper elevation={12} className="subscript-main-dialog-card">
-            {mobileActivePanel ? (
-              <>
-                <Box
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 1,
-                    px: 1.5,
-                    py: 1.25,
-                    borderBottom: '1px solid',
-                    borderColor: 'divider',
-                  }}
-                >
-                  <IconButton size="small" onClick={() => closePanel(mobileActivePanelId)}>
+            <Box sx={{ p: 2.5, overflowY: 'auto', flex: 1 }}>
+              <NodeTypePicker
+                onSelectType={handlePickInitialType}
+                onOpenBatchImport={
+                  onOpenBatchImport
+                    ? () => {
+                        onClose();
+                        onOpenBatchImport();
+                      }
+                    : null
+                }
+              />
+            </Box>
+          </>
+        ) : (
+          <>
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                px: 2.5,
+                py: 1.4,
+                borderBottom: '1px solid',
+                borderColor: 'divider',
+              }}
+            >
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                {!initialNode && (
+                  <IconButton
+                    size="small"
+                    onClick={() => {
+                      setOpenPanels([]);
+                      setStep('choose-type');
+                    }}
+                    title={t('nodes.changeType')}
+                  >
                     <ArrowBackIcon fontSize="small" />
                   </IconButton>
-                  <Typography variant="subtitle1" fontWeight={600}>
-                    {mobileActivePanel.title}
-                  </Typography>
-                </Box>
-                <Box sx={{ p: 2, overflowY: 'auto', flex: 1 }}>{mobileActivePanel.body}</Box>
-              </>
-            ) : isChoosingType ? (
-              <>
-                <Box
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    px: 2.5,
-                    py: 1.4,
-                    borderBottom: '1px solid',
-                    borderColor: 'divider',
-                  }}
+                )}
+                <Typography variant="h6">
+                  {initialNode ? t('nodes.editNode') : t('nodes.createNode')}
+                </Typography>
+                <Button
+                  size="small"
+                  variant={openPanels.includes('preview') ? 'contained' : 'outlined'}
+                  startIcon={<VisibilityIcon fontSize="small" />}
+                  onClick={() => togglePanel('preview')}
                 >
-                  <Typography variant="h6">{t('nodes.chooseTypeTitle')}</Typography>
-                  <IconButton size="small" onClick={onClose}>
-                    <CloseIcon fontSize="small" />
-                  </IconButton>
-                </Box>
-                <Box sx={{ p: 2.5, overflowY: 'auto', flex: 1 }}>
-                  <NodeTypePicker
-                    onSelectType={handlePickInitialType}
-                    onOpenBatchImport={
-                      onOpenBatchImport
-                        ? () => {
-                            onClose();
-                            onOpenBatchImport();
-                          }
-                        : null
-                    }
-                  />
-                </Box>
-              </>
-            ) : (
-              <>
-                <Box
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    px: 2.5,
-                    py: 1.4,
-                    borderBottom: '1px solid',
-                    borderColor: 'divider',
-                  }}
-                >
-                  <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                    {!initialNode && (
-                      <IconButton
-                        size="small"
-                        onClick={() => {
-                          setOpenPanels([]);
-                          setStep('choose-type');
-                        }}
-                        title={t('nodes.changeType')}
-                      >
-                        <ArrowBackIcon fontSize="small" />
-                      </IconButton>
-                    )}
-                    <Typography variant="h6">
-                      {initialNode ? t('nodes.editNode') : t('nodes.createNode')}
-                    </Typography>
-                    <Button
-                      size="small"
-                      variant={openPanels.includes('preview') ? 'contained' : 'outlined'}
-                      startIcon={<VisibilityIcon fontSize="small" />}
-                      onClick={() => togglePanel('preview')}
-                    >
-                      {t('nodes.livePreviewTitle')}
-                    </Button>
-                  </Stack>
-                  <IconButton size="small" onClick={onClose}>
-                    <CloseIcon fontSize="small" />
-                  </IconButton>
-                </Box>
+                  {t('nodes.livePreviewTitle')}
+                </Button>
+              </Stack>
+              <IconButton size="small" onClick={onClose}>
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            </Box>
 
                 <Box sx={{ p: 2.5, overflowY: 'auto', flex: 1 }}>
                   <Stack spacing={2.25}>
@@ -862,6 +828,8 @@ export default function NodeFormDialog({
                             const parts = [];
                             if (namedCount > 0) parts.push(`${t('nodes.namedShort')}:${namedCount}`);
                             if (anonCount > 0) parts.push(`${t('nodes.anonShort')}:${anonCount}`);
+                            const platformLabel =
+                              TARGET_PLATFORMS.find((p) => p.id === targetId)?.label || targetId;
                             return (
                               <Chip
                                 key={targetId}
@@ -869,10 +837,25 @@ export default function NodeFormDialog({
                                 clickable
                                 color="primary"
                                 variant="outlined"
-                                label={`${targetId} (${parts.join(', ')})`}
+                                label={`${platformLabel} (${parts.join(', ')})`}
                                 onClick={() => openOverridePanelForTarget(targetId)}
                                 onDelete={() => {
                                   closePanel(`override:${targetId}`);
+                                  setAnonDraftLists((prev) => {
+                                    const next = { ...prev };
+                                    delete next[targetId];
+                                    return next;
+                                  });
+                                  setAnonParseErrors((prev) => {
+                                    const next = { ...prev };
+                                    delete next[targetId];
+                                    return next;
+                                  });
+                                  setAnonModeByTarget((prev) => {
+                                    const next = { ...prev };
+                                    delete next[targetId];
+                                    return next;
+                                  });
                                   setDraft((prev) => {
                                     const nextOv = { ...(prev.overrides || {}) };
                                     const nextAnon = { ...(prev.anonymousOverrides || {}) };
@@ -904,12 +887,7 @@ export default function NodeFormDialog({
                           scripts={allNodeScripts}
                           pipelines={allNodePipelines}
                           onScriptCreated={onScriptCreated}
-                          previewContext={{
-                            node: { ...draft, name: draft.name?.trim() || 'Preview-Node' },
-                            groups: allGroups,
-                            overrides: allOverrides,
-                            overridePipelines: allOverridePipelines,
-                          }}
+                          previewContext={nodeScriptPreviewContext}
                         />
                       </Box>
                     )}
@@ -941,9 +919,7 @@ export default function NodeFormDialog({
                 </Box>
               </>
             )}
-          </Paper>
-        </Box>
-      </Modal>
+      </SidePanelModal>
 
       <BubblePickerDialog
         open={memberPickerOpen}
@@ -962,12 +938,20 @@ export default function NodeFormDialog({
         onSaved={async (created) => {
           if (onOverrideCreated) await onOverrideCreated(created);
           if (created?.id) {
-            const curr = extractOverrideBinding(draft.overrides?.[created.target]);
-            if (!curr.overrideIds.includes(created.id)) {
-              updateTargetBinding(created.target, {
+            setDraft((prev) => {
+              const curr = extractOverrideBinding(prev.overrides?.[created.target]);
+              if (curr.overrideIds.includes(created.id)) return prev;
+              const nextBinding = {
+                ...curr,
                 overrideIds: [...curr.overrideIds, created.id],
-              });
-            }
+              };
+              const nextOverrides = { ...(prev.overrides || {}) };
+              nextOverrides[created.target] =
+                nextBinding.pipelineIds.length === 0 && nextBinding.overrideIds.length === 1
+                  ? nextBinding.overrideIds[0]
+                  : nextBinding;
+              return { ...prev, overrides: nextOverrides };
+            });
           }
         }}
       />
@@ -985,15 +969,9 @@ export default function NodeFormDialog({
             allowFormatChange
             language={activeEntry.format === 'js' ? 'javascript' : activeEntry.format}
             value={activeEntry.text}
-            defaultTemplate={OVERRIDE_TEMPLATES[activeEntry.format] || OVERRIDE_TEMPLATES.js}
+            defaultTemplate={OVERRIDE_TEMPLATES}
             title={`${t('nodes.overridePanelTitle', { platform: platformLabel })} · ${t('nodes.anonOverrideItem', { index: anonOvEditor.index + 1 })}`}
-            previewContext={{
-              node: { ...draft, name: draft.name?.trim() || 'Preview-Node' },
-              targetPlatform: anonOvEditor.targetId || 'sing-box',
-              groups: allGroups,
-              overrides: allOverrides,
-              overridePipelines: allOverridePipelines,
-            }}
+            previewContext={anonOvPreviewContext}
             onApply={(nextText, nextFmt) => {
               const fmt = nextFmt || activeEntry.format;
               const nextList = activeList.map((item, i) =>

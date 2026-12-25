@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
+import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { createApp } from '../src/app.js';
-import { fetchSubscriptionText } from '../src/sandbox/proxyFetch.js';
+import { fetchSubscriptionText, validateProxyUrl } from '../src/sandbox/proxyFetch.js';
 
 const TEST_KEY = crypto.randomBytes(32);
 
@@ -548,7 +549,7 @@ export async function produce({ lib, user, response }) {
     assert.equal(ugRes.statusCode, 201);
     assert.deepEqual(ugRes.json().userGroup.subscriptionIds, [cachedSrc.id]);
 
-    // Security check: Alice can see cachedSrc metadata but NOT Owner's secret URL / proxyUrl / rawContent!
+    // Security check: Alice can see cachedSrc metadata but NOT Owner's secret URL / proxyUrl / rawContent / upstream URL or headers!
     const aliceSrcDetail = await app.inject({
       method: 'GET',
       url: `/api/sources/${cachedSrc.id}`,
@@ -558,6 +559,76 @@ export async function produce({ lib, user, response }) {
     assert.equal(aliceSrcDetail.json().source.canEdit, false);
     assert.equal(aliceSrcDetail.json().source.url, undefined);
     assert.equal(aliceSrcDetail.json().source.rawContent, undefined);
+    assert.equal(aliceSrcDetail.json().source.fetchResponse?.url, undefined);
+    assert.equal(aliceSrcDetail.json().source.fetchResponse?.headers?.['x-used-proxy'], undefined);
+    assert.ok(aliceSrcDetail.json().source.fetchResponse?.headers?.['subscription-userinfo']);
+
+    // Security check: Non-owner cannot wipe global cache or execute ungranted private/global scripts
+    const aliceWipeCache = await app.inject({
+      method: 'POST',
+      url: '/api/cache/refresh',
+      headers: { cookie: aliceCookie },
+      payload: {},
+    });
+    assert.equal(aliceWipeCache.statusCode, 403);
+
+    // Owner creates an ungranted global request script -> Bob must NOT be able to test or put it in a pipeline
+    const secretReqScript = await app.inject({
+      method: 'POST',
+      url: '/api/scripts',
+      headers: { cookie: ownerCookie },
+      payload: {
+        name: 'Owner-Only-Req',
+        scriptType: 'request',
+        code: `export function produce({ response }) { response.write("SECRET"); }`,
+      },
+    });
+    assert.equal(secretReqScript.statusCode, 201);
+    const secretScriptId = secretReqScript.json().script.id;
+
+    const bobTestUngranted = await app.inject({
+      method: 'POST',
+      url: '/api/scripts/test',
+      headers: { cookie: bobCookie },
+      payload: { scriptId: secretScriptId },
+    });
+    assert.equal(bobTestUngranted.statusCode, 403);
+
+    const bobCreatePipeUngranted = await app.inject({
+      method: 'POST',
+      url: '/api/pipelines',
+      headers: { cookie: bobCookie },
+      payload: {
+        name: 'Bob-Steal-Pipe',
+        kind: 'request',
+        steps: [{ scriptId: secretScriptId, enabled: true }],
+      },
+    });
+    assert.equal(bobCreatePipeUngranted.statusCode, 400);
+
+    // Security check: Subscription node IDs are always namespaced so they cannot collide with manual DB node UUIDs
+    const spoofPreview = await app.inject({
+      method: 'POST',
+      url: '/api/sources/preview',
+      headers: { cookie: ownerCookie },
+      payload: {
+        name: 'Spoof-Check',
+        mode: 'manual_input',
+        format: 'mihomo',
+        rawContent: mihomoSubYaml,
+        scriptBinding: {
+          mode: 'anonymous',
+          anonymousCode: `export default function(content, { lib }) {
+            const nodes = lib.createMihomo().parse(lib.yaml.safeLoad(content).proxies);
+            nodes[0].nodeMeta.id = "${selectorNode.id}";
+            return nodes;
+          }`,
+        },
+      },
+    });
+    assert.equal(spoofPreview.statusCode, 200);
+    assert.ok(spoofPreview.json().nodes[0].nodeMeta.id.startsWith('subnode:'));
+    assert.notEqual(spoofPreview.json().nodes[0].nodeMeta.id, selectorNode.id);
 
     // Bob has NO grants -> sees 0 sources
     const bobSources = await app.inject({
@@ -650,5 +721,81 @@ export async function produce({ lib, user, response }) {
     assert.equal(inlineOverridePreview.json().node.detour, 'RelayNode:sing-box');
   } finally {
     await app.close();
+  }
+});
+
+test('proxyFetch security: redacts proxy credentials, blocks zip bombs, and strips Authorization across origins', async () => {
+  // 1. Proxy password must never be echoed in error messages
+  await assert.rejects(
+    () => validateProxyUrl('http://user:SuperSecretPass99@bad host:invalid'),
+    (err) => !String(err.message).includes('SuperSecretPass99'),
+  );
+
+  // 2. Zip bomb (tiny gzip expanding beyond maxBytes) is aborted cleanly via maxOutputLength
+  const bombPayload = zlib.gzipSync(Buffer.alloc(256 * 1024, 'A'));
+  const bombServer = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-encoding': 'gzip', 'content-type': 'text/plain' });
+    res.end(bombPayload);
+  });
+  const bombPort = await startServer(bombServer);
+
+  // Local HTTP forward proxy to exercise proxyFetch's decompressBody path
+  const forwardProxy = http.createServer((clientReq, clientRes) => {
+    const targetUrl = new URL(clientReq.url);
+    const upReq = http.request(
+      {
+        hostname: targetUrl.hostname,
+        port: targetUrl.port,
+        path: targetUrl.pathname + targetUrl.search,
+        method: clientReq.method,
+        headers: clientReq.headers,
+      },
+      (upRes) => {
+        clientRes.writeHead(upRes.statusCode, upRes.headers);
+        upRes.pipe(clientRes);
+      },
+    );
+    upReq.end();
+  });
+  const proxyPort = await startServer(forwardProxy);
+
+  // 3. Cross-origin redirect strips Authorization header
+  let receivedAuthOnSecondOrigin = 'NOT_CALLED';
+  const secondOrigin = http.createServer((req, res) => {
+    receivedAuthOnSecondOrigin = req.headers.authorization || '';
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('ok');
+  });
+  const secondPort = await startServer(secondOrigin);
+
+  const firstOrigin = http.createServer((req, res) => {
+    res.writeHead(302, { location: `http://127.0.0.1:${secondPort}/landed` });
+    res.end();
+  });
+  const firstPort = await startServer(firstOrigin);
+
+  try {
+    await assert.rejects(
+      () =>
+        fetchSubscriptionText(`http://127.0.0.1:${bombPort}/bomb`, {
+          proxyUrl: `http://127.0.0.1:${proxyPort}`,
+          allowPrivateProxy: true,
+          allowPrivateTarget: true,
+          maxBytes: 16 * 1024,
+        }),
+      /exceeds/i,
+    );
+
+    const redirRes = await fetchSubscriptionText(`http://127.0.0.1:${firstPort}/start`, {
+      allowPrivateTarget: true,
+      headers: { Authorization: 'Bearer top-secret-token' },
+    });
+    assert.equal(redirRes.status, 200);
+    assert.equal(receivedAuthOnSecondOrigin, '');
+  } finally {
+    await closeServer(bombServer);
+    await closeServer(forwardProxy);
+    await closeServer(firstOrigin);
+    await closeServer(secondOrigin);
   }
 });

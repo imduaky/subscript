@@ -137,13 +137,13 @@ export function registerUserGroupRoutes(app, { db, auth }) {
       subscriptionIds = [],
     } = request.body || {};
     const cleanName = String(name || '').trim();
-    if (!cleanName) return reply.code(400).send({ error: 'UserGroup name is required' });
+    if (!cleanName) return reply.code(400).send({ error: 'User group name is required' });
 
     const labelRes = validateLabels(labels);
     if (!labelRes.valid) return reply.code(400).send({ error: labelRes.errors.join('; ') });
 
     const existing = db.raw.prepare(`SELECT id FROM user_groups WHERE name = ?`).get(cleanName);
-    if (existing) return reply.code(409).send({ error: 'UserGroup name already exists' });
+    if (existing) return reply.code(409).send({ error: 'User group name already exists' });
 
     const id = crypto.randomUUID();
     const now = Date.now();
@@ -169,7 +169,7 @@ export function registerUserGroupRoutes(app, { db, auth }) {
 
   app.put('/api/user-groups/:id', { preHandler: auth.requireOwner }, async (request, reply) => {
     const row = db.raw.prepare(`SELECT * FROM user_groups WHERE id = ?`).get(request.params.id);
-    if (!row) return reply.code(404).send({ error: 'UserGroup not found' });
+    if (!row) return reply.code(404).send({ error: 'User group not found' });
 
     const {
       name,
@@ -200,6 +200,10 @@ export function registerUserGroupRoutes(app, { db, auth }) {
 
     const cleanName = name !== undefined ? String(name).trim() : row.name;
     if (!cleanName) return reply.code(400).send({ error: 'User group name is required' });
+    const dup = db.raw
+      .prepare(`SELECT id FROM user_groups WHERE name = ? AND id != ?`)
+      .get(cleanName, row.id);
+    if (dup) return reply.code(409).send({ error: 'User group name already exists' });
     const cleanDesc = description !== undefined ? String(description) : row.description;
     const nextLabels = labelRes.labelsJson;
     const cleanSelector =
@@ -218,9 +222,9 @@ export function registerUserGroupRoutes(app, { db, auth }) {
 
   app.delete('/api/user-groups/:id', { preHandler: auth.requireOwner }, async (request, reply) => {
     const row = db.raw.prepare(`SELECT id, is_owner_group FROM user_groups WHERE id = ?`).get(request.params.id);
-    if (!row) return reply.code(404).send({ error: 'UserGroup not found' });
+    if (!row) return reply.code(404).send({ error: 'User group not found' });
     if (row.is_owner_group) {
-      return reply.code(400).send({ error: 'Built-in Owner UserGroup cannot be deleted' });
+      return reply.code(400).send({ error: 'Built-in Owner user group cannot be deleted' });
     }
     db.raw.prepare(`DELETE FROM user_groups WHERE id = ?`).run(row.id);
     return { ok: true };

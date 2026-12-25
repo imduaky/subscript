@@ -26,6 +26,7 @@ import {
 import {
   canModifyOwnedRow,
   isOwnerUser,
+  parseBoundedInt,
   resolveOptionalLabels,
   resolveOwnerId,
 } from './helpers.js';
@@ -47,7 +48,7 @@ function validateFormatValue(rawFormat) {
   if (!SUBSCRIPTION_FORMATS.includes(fmt)) {
     return {
       valid: false,
-      error: `format must be empty or one of: ${SUBSCRIPTION_FORMATS.join(', ')}`,
+      error: 'Unsupported subscription format',
     };
   }
   return { valid: true, format: fmt };
@@ -68,13 +69,15 @@ export function registerSourceRoutes(app, { db, auth, config, sourceFetchImpl })
       .get(request.params.id);
     if (!row) return reply.code(404).send({ error: 'Subscription source not found' });
 
-    const accessible = db.listAccessibleSubscriptionSources(request.user, { includeSecrets: false });
-    if (!accessible.some((s) => s.id === row.id)) {
+    if (!db.isSubscriptionSourceAccessible(request.user, row.id)) {
       return reply.code(403).send({ error: 'Not allowed to access this subscription source' });
     }
 
     const canEdit = canModifyOwnedRow(request.user, row);
-    const hydrated = db.hydrateSubscriptionSource(row, { includeSecrets: canEdit });
+    const hydrated = db.hydrateSubscriptionSource(row, {
+      includeSecrets: canEdit,
+      includeDiagnostics: canEdit,
+    });
     return { source: { ...hydrated, canEdit } };
   });
 
@@ -148,9 +151,7 @@ export function registerSourceRoutes(app, { db, auth, config, sourceFetchImpl })
     const cleanName = String(name || '').trim();
     if (!cleanName) return reply.code(400).send({ error: 'Subscription source name is required' });
     if (!SUBSCRIPTION_SOURCE_MODES.includes(mode)) {
-      return reply
-        .code(400)
-        .send({ error: `mode must be one of: ${SUBSCRIPTION_SOURCE_MODES.join(', ')}` });
+      return reply.code(400).send({ error: 'Unsupported subscription update mode' });
     }
 
     const fmtRes = validateFormatValue(format);
@@ -187,8 +188,8 @@ export function registerSourceRoutes(app, { db, auth, config, sourceFetchImpl })
     const contentUpdatedAt = cleanContent ? now : null;
     const cleanHeaders = normalizeHeadersObj(headers);
     const cleanBinding = normalizeScriptBinding(scriptBinding);
-    const intervalSec = Math.max(60, Number(autoIntervalSec || 3600));
-    const ttlSec = Math.max(10, Number(cacheTtl || 300));
+    const intervalSec = parseBoundedInt(autoIntervalSec, 3600, 60);
+    const ttlSec = parseBoundedInt(cacheTtl, 300, 10);
     const normalizedFetchResp =
       fetchResponse && typeof fetchResponse === 'object' ? fetchResponse : null;
 
@@ -290,9 +291,7 @@ export function registerSourceRoutes(app, { db, auth, config, sourceFetchImpl })
 
     const nextMode = mode !== undefined ? mode : existing.mode;
     if (!SUBSCRIPTION_SOURCE_MODES.includes(nextMode)) {
-      return reply
-        .code(400)
-        .send({ error: `mode must be one of: ${SUBSCRIPTION_SOURCE_MODES.join(', ')}` });
+      return reply.code(400).send({ error: 'Unsupported subscription update mode' });
     }
 
     const labelRes = resolveOptionalLabels(labels, row.labels_json);
@@ -339,14 +338,16 @@ export function registerSourceRoutes(app, { db, auth, config, sourceFetchImpl })
       userAgent !== undefined ? String(userAgent).trim() : existing.userAgent;
     const nextInterval =
       autoIntervalSec !== undefined
-        ? Math.max(60, Number(autoIntervalSec || 3600))
+        ? parseBoundedInt(autoIntervalSec, existing.autoIntervalSec || 3600, 60)
         : existing.autoIntervalSec;
     const nextBinding =
       scriptBinding !== undefined ? normalizeScriptBinding(scriptBinding) : existing.scriptBinding;
     const nextCacheEnabled =
       cacheEnabled !== undefined ? (cacheEnabled ? 1 : 0) : row.cache_enabled;
     const nextCacheTtl =
-      cacheTtl !== undefined ? Math.max(10, Number(cacheTtl || 300)) : existing.cacheTtl;
+      cacheTtl !== undefined
+        ? parseBoundedInt(cacheTtl, existing.cacheTtl || 300, 10)
+        : existing.cacheTtl;
 
     const now = Date.now();
     const nextContentHash = nextContent ? hashSubscriptionContent(nextContent) : '';
@@ -442,9 +443,9 @@ export function registerSourceRoutes(app, { db, auth, config, sourceFetchImpl })
   app.post('/api/sources/preview', { preHandler: auth.requireAuth }, async (request, reply) => {
     const {
       sourceId = '',
-      name = 'Preview',
+      name,
       mode = 'manual_input',
-      format = '',
+      format,
       rawContent,
       fetchResponse,
       scriptBinding,
@@ -457,8 +458,7 @@ export function registerSourceRoutes(app, { db, auth, config, sourceFetchImpl })
     if (sourceId) {
       const row = db.raw.prepare(`SELECT * FROM subscription_sources WHERE id = ?`).get(sourceId);
       if (!row) return reply.code(404).send({ error: 'Subscription source not found' });
-      const accessible = db.listAccessibleSubscriptionSources(request.user, { includeSecrets: false });
-      if (!accessible.some((s) => s.id === row.id)) {
+      if (!db.isSubscriptionSourceAccessible(request.user, row.id)) {
         return reply.code(403).send({ error: 'Not allowed to preview this subscription source' });
       }
       const saved = db.hydrateSubscriptionSource(row, { includeSecrets: true });

@@ -60,3 +60,23 @@ export async function copyTextWithToast(text, notify, copiedMessage) {
     notify(err?.message || 'Clipboard copy failed', 'error');
   }
 }
+
+/**
+ * Format a subscription source's pinned format ID into a human-friendly display label.
+ */
+export function formatSubscriptionFormatLabel(format, t) {
+  if (format === 'mihomo') return 'Mihomo';
+  if (format === 'sing-box') return 'Sing-box';
+  if (format === 'uri') return t('nodes.formatUri');
+  if (format === 'internal') return t('nodes.previewInternal');
+  return t('sources.formatUnset');
+}
+
+/**
+ * Format a subscription source's update mode ID into a localized display label.
+ */
+export function formatSourceModeLabel(mode, t) {
+  if (mode === 'auto') return t('sources.modeAuto');
+  if (mode === 'manual_fetch') return t('sources.modeManualFetch');
+  return t('sources.modeManualInput');
+}

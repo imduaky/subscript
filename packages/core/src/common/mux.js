@@ -5,21 +5,9 @@
  * `max_connections` (`max-connections`) and `min_streams` (`min-streams`) in both Sing-box & Mihomo.
  */
 
-export const MUX_PROTOCOLS = ['h2mux', 'smux', 'yamux'];
+import { parseBandwidthMbps } from './units.js';
 
-function parseMbpsNumeric(val) {
-  if (typeof val === 'number') return val;
-  const s = String(val || '').trim();
-  if (!s) return 0;
-  const m = s.match(/^(\d+(?:\.\d+)?)\s*(gbps|mbps|kbps|bps)?$/i);
-  if (!m) return Number(s) || 0;
-  const num = Number(m[1]);
-  const unit = (m[2] || 'mbps').toLowerCase();
-  if (unit === 'gbps') return Math.round(num * 1000);
-  if (unit === 'kbps') return Math.max(1, Math.round(num / 1000));
-  if (unit === 'bps') return Math.max(1, Math.round(num / 1_000_000));
-  return Math.round(num);
-}
+export const MUX_PROTOCOLS = ['h2mux', 'smux', 'yamux'];
 
 export function buildSingBoxMux(mux) {
   if (!mux || !mux.enabled) return undefined;
@@ -117,8 +105,8 @@ export function parseMihomoSmux(smux) {
   if (smux['brutal-opts']?.enabled) {
     parsed.brutal = {
       enabled: true,
-      up_mbps: parseMbpsNumeric(smux['brutal-opts'].up),
-      down_mbps: parseMbpsNumeric(smux['brutal-opts'].down),
+      up_mbps: parseBandwidthMbps(smux['brutal-opts'].up) || 0,
+      down_mbps: parseBandwidthMbps(smux['brutal-opts'].down) || 0,
     };
   }
   return parsed;

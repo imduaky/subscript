@@ -6,6 +6,8 @@ import {
   deepMerge,
   detectCycles,
   parseImportText,
+  parseSingBoxNodes,
+  parseMihomoNodes,
   detectSubscriptionFormat,
   createSingBoxProducer,
   createMihomoProducer,
@@ -709,4 +711,167 @@ test('Mihomo stable parity (v1.19.36): TLS sni/servername, httpupgrade, UoT vers
   const autoGrp = mhSplit['proxy-groups'].find((g) => g.name === 'Auto');
   assert.equal(autoGrp.interval, 90);
   assert.equal(autoGrp.tolerance, 0);
+});
+
+test('Core regression: version-gated strategy members, TUIC v4, VLESS smux, Naive/Snell udp, TLS uTLS/PEM, HTTP Host, non-array parser', () => {
+  // 1. TUIC v4 (token without uuid) returns null for Sing-box, and is filtered from Selector/URLTest
+  const tuicV4 = {
+    ...validateAndNormalizeNode({
+      name: 'TUIC-v4',
+      type: 'tuic',
+      config: { server: '1.1.1.1', server_port: 443, token: 'tok-v4' },
+    }).node,
+    id: 'tuic-v4',
+  };
+  const anytlsNode = {
+    ...validateAndNormalizeNode({
+      name: 'AnyTLS-Node',
+      type: 'anytls',
+      config: { server: '1.1.1.1', server_port: 443, password: 'pw' },
+    }).node,
+    id: 'anytls-1',
+  };
+  const naiveNode = {
+    ...validateAndNormalizeNode({
+      name: 'Naive-Node',
+      type: 'naive',
+      config: { server: '1.1.1.1', server_port: 443, username: 'u', password: 'p', network: 'tcp' },
+    }).node,
+    id: 'naive-1',
+  };
+  const ssNode = {
+    ...validateAndNormalizeNode({
+      name: 'SS-OK',
+      type: 'shadowsocks',
+      config: { server: '1.1.1.1', server_port: 8388, method: 'aes-128-gcm', password: 'pw' },
+    }).node,
+    id: 'ss-1',
+  };
+  const sel = validateAndNormalizeNode({
+    name: 'GroupSel',
+    type: 'selector',
+    config: {
+      members: [
+        { kind: 'node', id: 'tuic-v4' },
+        { kind: 'node', id: 'anytls-1' },
+        { kind: 'node', id: 'naive-1' },
+        { kind: 'node', id: 'ss-1' },
+      ],
+      default: 'AnyTLS-Node',
+    },
+  }).node;
+  const ut = validateAndNormalizeNode({
+    name: 'GroupUT',
+    type: 'urltest',
+    config: {
+      members: [
+        { kind: 'node', id: 'tuic-v4' },
+        { kind: 'node', id: 'anytls-1' },
+        { kind: 'node', id: 'naive-1' },
+        { kind: 'node', id: 'ss-1' },
+      ],
+    },
+  }).node;
+
+  // Sing-box 1.11.0 drops TUIC v4, AnyTLS (<1.12), and Naive (<1.13); default 'AnyTLS-Node' must also be cleared
+  const sb111 = createSingBoxProducer({ version: '1.11.0' }).produce([tuicV4, anytlsNode, naiveNode, ssNode, sel, ut]);
+  assert.equal(sb111.find((o) => o.tag === 'TUIC-v4'), undefined);
+  const sel111 = sb111.find((o) => o.tag === 'GroupSel');
+  assert.deepEqual(sel111.outbounds, ['SS-OK']);
+  assert.equal(sel111.default, undefined);
+  assert.deepEqual(sb111.find((o) => o.tag === 'GroupUT').outbounds, ['SS-OK']);
+
+  // Mihomo 1.19.30 drops Naive (<1.19.36) from selector/urltest while keeping TUIC v4 & AnyTLS
+  const mh11930 = createMihomoProducer({ version: '1.19.30' }).produceSplit([tuicV4, anytlsNode, naiveNode, ssNode, sel, ut]);
+  assert.deepEqual(mh11930['proxy-groups'].find((g) => g.name === 'GroupSel').proxies, [
+    'AnyTLS-Node',
+    'TUIC-v4',
+    'SS-OK',
+  ]);
+  assert.deepEqual(mh11930['proxy-groups'].find((g) => g.name === 'GroupUT').proxies, [
+    'TUIC-v4',
+    'AnyTLS-Node',
+    'SS-OK',
+  ]);
+
+  // 2. Naive preserves udp: false across Mihomo round-trip
+  const naiveMhOut = createMihomoProducer({ version: '1.19.36' }).produce([naiveNode])[0];
+  assert.equal(naiveMhOut.udp, false);
+  const naiveReparsed = parseMihomoNodes([naiveMhOut])[0];
+  assert.equal(naiveReparsed.config.network, 'tcp');
+
+  // 3. Snell with udp: false emits network: 'tcp' for Sing-box 1.14
+  const snellParsed = parseMihomoNodes([
+    { name: 'Snell4', type: 'snell', server: '1.1.1.1', port: 443, psk: 'secret', version: 4, udp: false },
+  ])[0];
+  const snellSb = createSingBoxProducer({ version: '1.14.11' }).produce([snellParsed])[0];
+  assert.equal(snellSb.network, 'tcp');
+
+  // 4. VLESS with flow suppresses smux in Mihomo
+  const vlessFlow = validateAndNormalizeNode({
+    name: 'VLESS-Vision',
+    type: 'vless',
+    config: {
+      server: '1.1.1.1',
+      server_port: 443,
+      uuid: '11111111-1111-1111-1111-111111111111',
+      flow: 'xtls-rprx-vision',
+      multiplex: { enabled: true, protocol: 'h2mux' },
+    },
+  }).node;
+  const vlessMh = createMihomoProducer({ version: '1.19.36' }).produce([vlessFlow])[0];
+  assert.equal(vlessMh.smux, undefined);
+
+  // 5. TLS utls.enabled === false overrides stale utls_fingerprint, and PEM arrays normalize to string
+  const tlsNode = validateAndNormalizeNode({
+    name: 'TLS-Test',
+    type: 'trojan',
+    config: {
+      server: '1.1.1.1',
+      server_port: 443,
+      password: 'pw',
+      tls: {
+        enabled: true,
+        server_name: 'example.com',
+        utls_fingerprint: 'chrome',
+        utls: { enabled: false, fingerprint: 'chrome' },
+        client_certificate: ['-----BEGIN CERTIFICATE-----', 'LINE1', '-----END CERTIFICATE-----'],
+      },
+      transport: {
+        type: 'http',
+        path: '/api',
+        headers: { Host: 'cdn.example.com', 'X-Custom': 'val' },
+      },
+    },
+  }).node;
+  const tlsSb = createSingBoxProducer({ version: '1.14.11' }).produce([tlsNode])[0];
+  assert.equal(tlsSb.tls.utls, undefined);
+  const tlsMh = createMihomoProducer({ version: '1.19.36' }).produce([tlsNode])[0];
+  assert.equal(tlsMh['client-fingerprint'], undefined);
+  assert.equal(tlsMh.certificate, '-----BEGIN CERTIFICATE-----\nLINE1\n-----END CERTIFICATE-----');
+
+  // Plain HTTP transport (no TLS) emits Mihomo http-opts with all header values normalized to string[]
+  const vmessHttp = validateAndNormalizeNode({
+    name: 'VMess-HTTP',
+    type: 'vmess',
+    config: {
+      server: '1.1.1.1',
+      server_port: 80,
+      uuid: '11111111-1111-1111-1111-111111111111',
+      transport: {
+        type: 'http',
+        path: '/api',
+        headers: { Host: 'cdn.example.com', 'X-Custom': 'val' },
+      },
+    },
+  }).node;
+  const vmessMh = createMihomoProducer({ version: '1.19.36' }).produce([vmessHttp])[0];
+  assert.deepEqual(vmessMh['http-opts'].headers.Host, ['cdn.example.com']);
+  assert.deepEqual(vmessMh['http-opts'].headers['X-Custom'], ['val']);
+
+  // 6. Non-array outbounds/proxies in malformed JSON/YAML do not crash parsers
+  assert.deepEqual(parseSingBoxNodes({ outbounds: 'not-an-array' }), []);
+  assert.deepEqual(parseMihomoNodes({ proxies: { invalid: true } }), []);
+  assert.deepEqual(parseImportText('{"outbounds":"bad"}', { format: 'sing-box' }).nodes, []);
+  assert.deepEqual(parseImportText('proxies: invalid', { format: 'mihomo' }).nodes, []);
 });

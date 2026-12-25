@@ -47,11 +47,16 @@ export function parseProxyUrlToFields(rawUrl) {
         ? 'socks5'
         : 'http';
     const spec = PROXY_PROTOCOLS.find((p) => p.id === validProto);
+    // Preserve explicit standard ports like `:80` on http:// (WHATWG URL strips default ports from parsed.port)
+    const explicitPortMatch = cleaned.match(
+      /^[a-z0-9+.-]+:\/\/(?:[^/@]*@)?(?:\[[^\]]+\]|[^:/?#]+):(\d+)/i,
+    );
+    const resolvedPort = parsed.port || explicitPortMatch?.[1] || spec?.defaultPort || '8080';
     return {
       enabled: true,
       protocol: validProto,
       host: parsed.hostname.replace(/^\[|\]$/g, ''),
-      port: parsed.port || spec?.defaultPort || '8080',
+      port: resolvedPort,
       path: parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '',
       username: parsed.username ? decodeURIComponent(parsed.username) : '',
       password: parsed.password ? decodeURIComponent(parsed.password) : '',
@@ -110,11 +115,9 @@ export default function ProxyConfigFields({ value = '', onChange }) {
   }, [value]);
 
   const update = (patch) => {
-    setFields((prev) => {
-      const next = { ...prev, ...patch };
-      onChange?.(serializeProxyFieldsToUrl(next));
-      return next;
-    });
+    const next = { ...fields, ...patch };
+    setFields(next);
+    onChange?.(serializeProxyFieldsToUrl(next));
   };
 
   const activeSpec = PROXY_PROTOCOLS.find((p) => p.id === fields.protocol) || PROXY_PROTOCOLS[0];
@@ -186,7 +189,7 @@ export default function ProxyConfigFields({ value = '', onChange }) {
               size="small"
               fullWidth
               required
-              slotProps={{ htmlInput: { min: 1, max: 65535 }, ...NO_PM_SLOT_PROPS }}
+              slotProps={{ htmlInput: { min: 1, max: 65535, ...NO_PM_SLOT_PROPS.htmlInput } }}
               value={fields.port}
               onChange={(e) => update({ port: e.target.value })}
             />

@@ -1,5 +1,6 @@
 import { extractUnknownFields } from '../common/merge.js';
-import { compareVersions } from '../common/ua.js';
+import { isNodeSupportedForTarget } from '../common/support.js';
+import { parseDurationToSeconds } from '../common/units.js';
 import { expandLogicalNodeMembers } from '../cycle.js';
 
 const spec = {
@@ -19,30 +20,6 @@ const spec = {
     { key: 'interrupt_exist_connections', type: 'boolean', defaultValue: false, grid: 8 },
   ],
 };
-
-function parseIntervalToSeconds(val, fallback = 300) {
-  if (typeof val === 'number' && !Number.isNaN(val)) return val;
-  if (typeof val !== 'string') return fallback;
-  const trimmed = val.trim();
-  if (!trimmed) return fallback;
-  if (/^\d+$/.test(trimmed)) return Number(trimmed);
-  // Support composite Go durations such as "1m30s", "1h2m3s", "0s", "500ms"
-  const fullRegex = /^(?:(\d+(?:\.\d+)?)(ms|d|h|m|s))+$/i;
-  if (!fullRegex.test(trimmed)) return fallback;
-  const tokenRegex = /(\d+(?:\.\d+)?)(ms|d|h|m|s)/gi;
-  let total = 0;
-  let match;
-  while ((match = tokenRegex.exec(trimmed)) !== null) {
-    const num = Number(match[1]);
-    const unit = match[2].toLowerCase();
-    if (unit === 'd') total += num * 86400;
-    else if (unit === 'h') total += num * 3600;
-    else if (unit === 'm') total += num * 60;
-    else if (unit === 's') total += num;
-    else if (unit === 'ms') total += num / 1000;
-  }
-  return Math.round(total);
-}
 
 function parseSingBox(obj) {
   const consumed = ['type', 'tag', 'outbounds', 'url', 'interval', 'tolerance', 'idle_timeout', 'interrupt_exist_connections'];
@@ -90,10 +67,8 @@ function parseMihomo(obj) {
 function toSingBox(node, ctx) {
   const c = node.config || {};
   const expanded = expandLogicalNodeMembers(node, ctx.nodesById, ctx.nodesByName, ctx.groupsById);
-  // Skip `block` outbound members on sing-box >= 1.13.0 where `block` outbound was removed
-  const dropBlock = !ctx?.version || compareVersions(ctx.version, '1.13.0') >= 0;
   const outbounds = expanded
-    .filter((m) => !(dropBlock && !m._rawTag && m.type === 'block'))
+    .filter((m) => isNodeSupportedForTarget(m, 'sing-box', ctx?.version))
     .map((m) => m.name);
   const out = { type: 'urltest', tag: node.name, outbounds };
   if (c.url) out.url = c.url;
@@ -110,6 +85,7 @@ function toMihomo(node, ctx) {
   const proxies = [];
   const seen = new Set();
   for (const m of expanded) {
+    if (!isNodeSupportedForTarget(m, 'mihomo', ctx?.version)) continue;
     // Mihomo has no `block` proxy node; map block members to built-in `REJECT`
     const mappedName = !m._rawTag && m.type === 'block' ? 'REJECT' : m.name;
     if (!seen.has(mappedName)) {
@@ -122,7 +98,7 @@ function toMihomo(node, ctx) {
     type: 'url-test',
     proxies,
     url: c.url || 'https://www.gstatic.com/generate_204',
-    interval: parseIntervalToSeconds(c.interval, 300),
+    interval: parseDurationToSeconds(c.interval, { fallback: 300, allowZero: true }),
     tolerance: c.tolerance !== undefined && c.tolerance !== '' ? Number(c.tolerance) : 50,
   };
 }

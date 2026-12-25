@@ -16,6 +16,10 @@ import VisibilityIcon from '@mui/icons-material/Visibility';
 import { useTranslation } from 'react-i18next';
 import { filterByQuery, sortItemsByLabels } from '@subscript/core';
 import { useApp } from '../context/AppContext.jsx';
+import {
+  formatSourceModeLabel,
+  formatSubscriptionFormatLabel,
+} from '../utils/uiHelpers.js';
 import ResizableTable from '../components/ResizableTable.jsx';
 import TableToolbar from '../components/TableToolbar.jsx';
 import SourceFormDialog from '../components/SourceFormDialog.jsx';
@@ -87,12 +91,17 @@ export default function SourcesPage() {
     }
   }, [sources, selectedIds, request, notify, t, loadAll]);
 
+  const editableSelectedCount = useMemo(
+    () => sources.filter((s) => selectedIds.includes(s.id) && s.canEdit).length,
+    [sources, selectedIds],
+  );
+
   useEffect(() => {
     setToolbarContent(
       <TableToolbar
         search={search}
         onSearchChange={setSearch}
-        selectedCount={selectedIds.length}
+        selectedCount={editableSelectedCount}
         onBatchDelete={handleBatchDelete}
       >
         <Button size="small" variant="contained" startIcon={<AddIcon fontSize="small" />} onClick={openCreate}>
@@ -101,7 +110,7 @@ export default function SourcesPage() {
       </TableToolbar>,
     );
     return () => setToolbarContent(null);
-  }, [setToolbarContent, t, search, selectedIds.length, handleBatchDelete, openCreate]);
+  }, [setToolbarContent, t, search, editableSelectedCount, handleBatchDelete, openCreate]);
 
   const handleOpenEdit = useCallback(
     async (src) => {
@@ -146,7 +155,7 @@ export default function SourcesPage() {
         });
         setPreviewState({
           open: true,
-          title: `${t('common.preview')}: ${src.name} (${t('sources.nodeCount', { count: (res.nodes || []).length })})`,
+          title: `${t('sources.previewTitle', { name: src.name })} (${t('groups.memberCount', { count: (res.nodes || []).length })})`,
           nodes: res.nodes || [],
         });
       } catch (err) {
@@ -168,26 +177,6 @@ export default function SourcesPage() {
       }
     },
     [request, notify, t, loadAll],
-  );
-
-  const modeLabel = useCallback(
-    (mode) => {
-      if (mode === 'auto') return t('sources.modeAuto');
-      if (mode === 'manual_fetch') return t('sources.modeManualFetch');
-      return t('sources.modeManualInput');
-    },
-    [t],
-  );
-
-  const formatLabel = useCallback(
-    (fmt) => {
-      if (fmt === 'mihomo') return 'Mihomo';
-      if (fmt === 'sing-box') return 'Sing-box';
-      if (fmt === 'uri') return 'URI';
-      if (fmt === 'internal') return t('nodes.previewInternal');
-      return t('sources.formatUnset');
-    },
-    [t],
   );
 
   const columns = useMemo(
@@ -219,7 +208,7 @@ export default function SourcesPage() {
               size="small"
               color={s.mode === 'auto' ? 'primary' : 'default'}
               variant="outlined"
-              label={modeLabel(s.mode)}
+              label={formatSourceModeLabel(s.mode, t)}
               sx={{ height: 20, fontSize: 11 }}
             />
             {s.hasProxy && (
@@ -239,7 +228,7 @@ export default function SourcesPage() {
             size="small"
             color={s.format ? 'default' : 'warning'}
             variant="outlined"
-            label={formatLabel(s.format)}
+            label={formatSubscriptionFormatLabel(s.format, t)}
             sx={{ height: 20, fontSize: 11 }}
           />
         ),
@@ -327,7 +316,7 @@ export default function SourcesPage() {
         ),
       },
     ],
-    [t, modeLabel, formatLabel, fetchingIds, handleFetchNow, handlePreviewSource, handleDelete],
+    [t, fetchingIds, handleFetchNow, handlePreviewSource, handleDelete],
   );
 
   return (

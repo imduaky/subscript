@@ -11,18 +11,16 @@ import {
   IconButton,
   InputLabel,
   MenuItem,
-  Modal,
-  Paper,
   Select,
   Stack,
   Switch,
   TextField,
+  Tooltip,
   Typography,
   useMediaQuery,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import SaveIcon from '@mui/icons-material/Save';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import SyncIcon from '@mui/icons-material/Sync';
@@ -34,7 +32,11 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { useTranslation } from 'react-i18next';
 import { TARGET_PLATFORMS, detectSubscriptionFormat } from '@subscript/core';
 import { useApp } from '../context/AppContext.jsx';
-import { NO_PM_SLOT_PROPS, copyTextWithToast } from '../utils/uiHelpers.js';
+import {
+  NO_PM_SLOT_PROPS,
+  copyTextWithToast,
+  formatSubscriptionFormatLabel,
+} from '../utils/uiHelpers.js';
 import CodeEditor from './CodeEditor.jsx';
 import PlainHint from './PlainHint.jsx';
 import LabelEditor from './LabelEditor.jsx';
@@ -42,8 +44,8 @@ import ScriptBindingPicker from './ScriptBindingPicker.jsx';
 import ProxyConfigFields from './ProxyConfigFields.jsx';
 import UserAgentBuilder from './UserAgentBuilder.jsx';
 import CodeWorkspaceDialog from './CodeWorkspaceDialog.jsx';
+import SidePanelModal from './SidePanelModal.jsx';
 import { buildConversionPreview } from './ConversionPreviewDialog.jsx';
-import '../styles/sidepanel.css';
 
 function parseUserInfoHeader(raw) {
   if (!raw || typeof raw !== 'string') return null;
@@ -130,6 +132,8 @@ export default function SourceFormDialog({
 
   const [draft, setDraft] = useState(() => buildInitialSource(initialSource));
   const [intervalUnit, setIntervalUnit] = useState('hours');
+  const [intervalInput, setIntervalInput] = useState('1');
+  const [cacheTtlInput, setCacheTtlInput] = useState('300');
   const [errorMsg, setErrorMsg] = useState('');
   const [saving, setSaving] = useState(false);
   const [fetching, setFetching] = useState(false);
@@ -154,8 +158,15 @@ export default function SourceFormDialog({
   useEffect(() => {
     if (open) {
       const next = buildInitialSource(initialSource);
+      const unit = next.autoIntervalSec % 3600 === 0 ? 'hours' : 'minutes';
+      const displayVal =
+        unit === 'hours'
+          ? Math.max(1, Math.round(next.autoIntervalSec / 3600))
+          : Math.max(1, Math.round(next.autoIntervalSec / 60));
       setDraft(next);
-      setIntervalUnit(next.autoIntervalSec % 3600 === 0 ? 'hours' : 'minutes');
+      setIntervalUnit(unit);
+      setIntervalInput(String(displayVal));
+      setCacheTtlInput(String(next.cacheTtl));
       setErrorMsg('');
       setFormatWarning(Boolean(next.rawContent.trim() && !next.format));
       setPreviewOpen(false);
@@ -168,9 +179,19 @@ export default function SourceFormDialog({
     }
   }, [open, initialSource]);
 
+  const {
+    id: draftId,
+    mode: draftMode,
+    format: draftFormat,
+    rawContent: draftRawContent,
+    fetchResponse: draftFetchResponse,
+    scriptBinding: draftScriptBinding,
+    labels: draftLabels,
+  } = draft;
+
   const runLivePreview = useCallback(async () => {
     if (!previewOpen) return;
-    if (!draft.rawContent.trim()) {
+    if (!draftRawContent.trim()) {
       setPreviewNodes([]);
       setPreviewWarnings([]);
       setPreviewLogs([]);
@@ -184,14 +205,13 @@ export default function SourceFormDialog({
       const res = await request('/api/sources/preview', {
         method: 'POST',
         body: {
-          sourceId: draft.id || '',
-          name: draft.name || 'Preview',
-          mode: draft.mode,
-          format: draft.format,
-          rawContent: draft.rawContent,
-          fetchResponse: draft.fetchResponse,
-          scriptBinding: draft.scriptBinding,
-          labels: draft.labels,
+          sourceId: draftId || '',
+          mode: draftMode,
+          format: draftFormat,
+          rawContent: draftRawContent,
+          fetchResponse: draftFetchResponse,
+          scriptBinding: draftScriptBinding,
+          labels: draftLabels,
           userAgent: previewUa,
           bypassCache: true,
         },
@@ -208,7 +228,18 @@ export default function SourceFormDialog({
     } finally {
       if (seq === previewSeqRef.current) setPreviewLoading(false);
     }
-  }, [previewOpen, draft, previewUa, request]);
+  }, [
+    previewOpen,
+    draftId,
+    draftMode,
+    draftFormat,
+    draftRawContent,
+    draftFetchResponse,
+    draftScriptBinding,
+    draftLabels,
+    previewUa,
+    request,
+  ]);
 
   useEffect(() => {
     if (!previewOpen) return undefined;
@@ -304,26 +335,29 @@ export default function SourceFormDialog({
       setFormatWarning(!finalFmt);
       notify(t('sources.fetchSuccess'), 'success');
     } catch (err) {
-      setErrorMsg(t('sources.browserFetchFailed', { reason: err?.message || 'CORS / Network Error' }));
+      setErrorMsg(
+        t('sources.browserFetchFailed', {
+          reason: err?.message || t('sources.networkOrCorsError'),
+        }),
+      );
     } finally {
       setBrowserFetching(false);
     }
   };
 
   const handleContentEdited = (nextContent) => {
-    setDraft((prev) => {
-      let nextFmt = prev.format;
-      if (!nextFmt && nextContent.trim()) {
-        nextFmt = detectSubscriptionFormat(nextContent);
-      }
-      setFormatWarning(Boolean(nextContent.trim() && !nextFmt));
-      return {
-        ...prev,
-        rawContent: nextContent,
-        format: nextFmt,
-        fetchResponse: null,
-      };
-    });
+    const contentChanged = nextContent !== draft.rawContent;
+    let nextFmt = draft.format;
+    if (!nextFmt && nextContent.trim()) {
+      nextFmt = detectSubscriptionFormat(nextContent);
+    }
+    setFormatWarning(Boolean(nextContent.trim() && !nextFmt));
+    setDraft((prev) => ({
+      ...prev,
+      rawContent: nextContent,
+      format: nextFmt,
+      fetchResponse: contentChanged ? null : prev.fetchResponse,
+    }));
   };
 
   const handleRedetectFormat = () => {
@@ -331,10 +365,26 @@ export default function SourceFormDialog({
     if (detected) {
       setDraft((prev) => ({ ...prev, format: detected }));
       setFormatWarning(false);
-      notify(t('sources.formatDetected', { format: detected }), 'success');
+      notify(
+        t('sources.formatDetected', { format: formatSubscriptionFormatLabel(detected, t) }),
+        'success',
+      );
     } else {
       setFormatWarning(true);
       notify(t('sources.formatUndetected'), 'warning');
+    }
+  };
+
+  const handleOpenInBrowser = () => {
+    try {
+      const parsed = new URL(draft.url.trim());
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        setErrorMsg(t('sources.urlRequired'));
+        return;
+      }
+      window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+    } catch {
+      setErrorMsg(t('sources.urlRequired'));
     }
   };
 
@@ -398,22 +448,39 @@ export default function SourceFormDialog({
 
   const previewContext = useMemo(
     () => ({
-      sourceId: draft.id,
+      sourceId: draftId,
       name: draft.name || 'Preview',
-      mode: draft.mode,
-      format: draft.format,
-      rawContent: draft.rawContent,
-      fetchResponse: draft.fetchResponse,
-      scriptBinding: draft.scriptBinding,
-      labels: draft.labels,
+      mode: draftMode,
+      format: draftFormat,
+      rawContent: draftRawContent,
+      fetchResponse: draftFetchResponse,
+      scriptBinding: draftScriptBinding,
+      labels: draftLabels,
     }),
-    [draft],
+    [
+      draftId,
+      draft.name,
+      draftMode,
+      draftFormat,
+      draftRawContent,
+      draftFetchResponse,
+      draftScriptBinding,
+      draftLabels,
+    ],
   );
 
-  const intervalDisplayValue =
-    intervalUnit === 'hours'
-      ? Math.max(1, Math.round(draft.autoIntervalSec / 3600))
-      : Math.max(1, Math.round(draft.autoIntervalSec / 60));
+  const commitIntervalInput = (rawStr, unit = intervalUnit) => {
+    const num = Math.max(1, Math.floor(Number(rawStr) || 1));
+    setIntervalInput(String(num));
+    const sec = unit === 'hours' ? num * 3600 : num * 60;
+    setDraft((p) => ({ ...p, autoIntervalSec: Math.max(60, sec) }));
+  };
+
+  const commitCacheTtlInput = (rawStr) => {
+    const num = Math.max(10, Math.floor(Number(rawStr) || 300));
+    setCacheTtlInput(String(num));
+    setDraft((p) => ({ ...p, cacheTtl: num }));
+  };
 
   const renderPreviewPanelBody = () => (
     <Stack spacing={1.5}>
@@ -438,16 +505,20 @@ export default function SourceFormDialog({
             size="small"
             color={previewError ? 'error' : 'primary'}
             variant="outlined"
-            label={t('sources.nodeCount', { count: previewNodes.length })}
+            label={t('groups.memberCount', { count: previewNodes.length })}
           />
           {previewDuration !== null && (
             <Typography variant="caption" color="text.secondary">
               {previewDuration}ms
             </Typography>
           )}
-          <IconButton size="small" onClick={runLivePreview} disabled={previewLoading}>
-            {previewLoading ? <CircularProgress size={16} /> : <SyncIcon fontSize="small" />}
-          </IconButton>
+          <Tooltip title={t('scripts.runPreview')}>
+            <span>
+              <IconButton size="small" onClick={runLivePreview} disabled={previewLoading}>
+                {previewLoading ? <CircularProgress size={16} /> : <SyncIcon fontSize="small" />}
+              </IconButton>
+            </span>
+          </Tooltip>
         </Stack>
       </Stack>
 
@@ -510,94 +581,43 @@ export default function SourceFormDialog({
         ? 'yaml'
         : 'text';
 
+  const sidePanels = previewOpen
+    ? [
+        {
+          id: 'preview',
+          title: t('nodes.livePreviewTitle'),
+          body: renderPreviewPanelBody(),
+          maxHeight: '72vh',
+        },
+      ]
+    : [];
+
   return (
     <>
-      <Modal
+      <SidePanelModal
         open={open}
-        disableAutoFocus
-        disableRestoreFocus
-        disableEscapeKeyDown
-        onClose={(_, reason) => {
-          if (reason === 'backdropClick' || reason === 'escapeKeyDown') return;
-          onClose();
-        }}
-        sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+        onClose={onClose}
+        isMobile={isMobile}
+        panels={sidePanels}
+        onClosePanel={() => setPreviewOpen(false)}
       >
-        <Box className="subscript-dialog-workspace" tabIndex={-1}>
-          {/* Desktop floating side panel stack (never mounted on mobile) */}
-          {!isMobile && (
-            <Box className={`subscript-side-stack ${previewOpen ? 'has-panels' : ''}`}>
-              {previewOpen && (
-                <Paper elevation={10} className="subscript-side-window">
-                  <Box
-                    sx={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      px: 2,
-                      py: 1,
-                      borderBottom: '1px solid',
-                      borderColor: 'divider',
-                    }}
-                  >
-                    <Typography variant="subtitle2" fontWeight={600}>
-                      {t('nodes.livePreviewTitle')}
-                    </Typography>
-                    <IconButton size="small" onClick={() => setPreviewOpen(false)}>
-                      <CloseIcon fontSize="small" />
-                    </IconButton>
-                  </Box>
-                  <Box sx={{ p: 2, overflowY: 'auto', maxHeight: '72vh' }}>
-                    {renderPreviewPanelBody()}
-                  </Box>
-                </Paper>
-              )}
-            </Box>
-          )}
-
-          {/* Main Dialog Card */}
-          <Paper elevation={12} className="subscript-main-dialog-card">
-            {isMobile && previewOpen ? (
-              <>
-                <Box
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 1,
-                    px: 1.5,
-                    py: 1.25,
-                    borderBottom: '1px solid',
-                    borderColor: 'divider',
-                  }}
-                >
-                  <IconButton size="small" onClick={() => setPreviewOpen(false)}>
-                    <ArrowBackIcon fontSize="small" />
-                  </IconButton>
-                  <Typography variant="subtitle1" fontWeight={600}>
-                    {t('nodes.livePreviewTitle')}
-                  </Typography>
-                </Box>
-                <Box sx={{ p: 2, overflowY: 'auto', flex: 1 }}>{renderPreviewPanelBody()}</Box>
-              </>
-            ) : (
-              <>
-                <Box
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    px: 2.5,
-                    py: 1.4,
-                    borderBottom: '1px solid',
-                    borderColor: 'divider',
-                  }}
-                >
-                  <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                    <Typography variant="h6">
-                      {initialSource ? t('sources.editSource') : t('sources.createSource')}
-                    </Typography>
-                    <Button
-                      size="small"
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            px: 2.5,
+            py: 1.4,
+            borderBottom: '1px solid',
+            borderColor: 'divider',
+          }}
+        >
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+            <Typography variant="h6">
+              {initialSource ? t('sources.editSource') : t('sources.createSource')}
+            </Typography>
+            <Button
+              size="small"
                       variant={previewOpen ? 'contained' : 'outlined'}
                       startIcon={<VisibilityIcon fontSize="small" />}
                       onClick={() => setPreviewOpen((v) => !v)}
@@ -693,7 +713,7 @@ export default function SourceFormDialog({
                               variant="text"
                               startIcon={<OpenInNewIcon fontSize="small" />}
                               disabled={!draft.url.trim()}
-                              onClick={() => window.open(draft.url, '_blank', 'noopener,noreferrer')}
+                              onClick={handleOpenInBrowser}
                             >
                               {t('sources.openInBrowser')}
                             </Button>
@@ -709,13 +729,21 @@ export default function SourceFormDialog({
                               type="number"
                               size="small"
                               fullWidth
-                              slotProps={{ htmlInput: { min: 1 }, ...NO_PM_SLOT_PROPS }}
-                              value={intervalDisplayValue}
+                              slotProps={{ htmlInput: { min: 1, ...NO_PM_SLOT_PROPS.htmlInput } }}
+                              value={intervalInput}
                               onChange={(e) => {
-                                const num = Math.max(1, Number(e.target.value || 1));
-                                const sec = intervalUnit === 'hours' ? num * 3600 : num * 60;
-                                setDraft((p) => ({ ...p, autoIntervalSec: Math.max(60, sec) }));
+                                const raw = e.target.value;
+                                setIntervalInput(raw);
+                                const parsed = Number(raw);
+                                if (Number.isFinite(parsed) && parsed >= 1) {
+                                  const sec =
+                                    intervalUnit === 'hours'
+                                      ? Math.floor(parsed) * 3600
+                                      : Math.floor(parsed) * 60;
+                                  setDraft((p) => ({ ...p, autoIntervalSec: Math.max(60, sec) }));
+                                }
                               }}
+                              onBlur={() => commitIntervalInput(intervalInput)}
                             />
                           </Grid>
                           <Grid size={{ xs: 5, sm: 3 }}>
@@ -727,11 +755,7 @@ export default function SourceFormDialog({
                                 onChange={(e) => {
                                   const nextUnit = e.target.value;
                                   setIntervalUnit(nextUnit);
-                                  const sec =
-                                    nextUnit === 'hours'
-                                      ? Math.max(1, intervalDisplayValue) * 3600
-                                      : Math.max(1, intervalDisplayValue) * 60;
-                                  setDraft((p) => ({ ...p, autoIntervalSec: Math.max(60, sec) }));
+                                  commitIntervalInput(intervalInput, nextUnit);
                                 }}
                               >
                                 <MenuItem value="minutes">{t('sources.unitMinutes')}</MenuItem>
@@ -776,7 +800,7 @@ export default function SourceFormDialog({
                                 if (e.target.value) setFormatWarning(false);
                               }}
                             >
-                              <MenuItem value="">{t('sources.formatAuto')}</MenuItem>
+                              <MenuItem value="">{t('nodes.formatAuto')}</MenuItem>
                               <MenuItem value="mihomo">Mihomo (YAML)</MenuItem>
                               <MenuItem value="sing-box">Sing-box (JSON)</MenuItem>
                               <MenuItem value="uri">{t('sources.formatUri')}</MenuItem>
@@ -844,7 +868,7 @@ export default function SourceFormDialog({
                             startIcon={<UploadFileIcon fontSize="small" />}
                             onClick={() => fileInputRef.current?.click()}
                           >
-                            {t('sources.uploadFile')}
+                            {t('nodes.importFromFile')}
                           </Button>
                           <input ref={fileInputRef} type="file" hidden onChange={handleFileUpload} />
                           <Button
@@ -892,11 +916,17 @@ export default function SourceFormDialog({
                             type="number"
                             size="small"
                             fullWidth
-                            slotProps={{ htmlInput: { min: 10 }, ...NO_PM_SLOT_PROPS }}
-                            value={draft.cacheTtl}
-                            onChange={(e) =>
-                              setDraft((p) => ({ ...p, cacheTtl: Math.max(10, Number(e.target.value || 10)) }))
-                            }
+                            slotProps={{ htmlInput: { min: 10, ...NO_PM_SLOT_PROPS.htmlInput } }}
+                            value={cacheTtlInput}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setCacheTtlInput(raw);
+                              const parsed = Number(raw);
+                              if (Number.isFinite(parsed) && parsed >= 10) {
+                                setDraft((p) => ({ ...p, cacheTtl: Math.floor(parsed) }));
+                              }
+                            }}
+                            onBlur={() => commitCacheTtlInput(cacheTtlInput)}
                           />
                         </Grid>
                       )}
@@ -931,11 +961,7 @@ export default function SourceFormDialog({
                     {t('common.save')}
                   </Button>
                 </Box>
-              </>
-            )}
-          </Paper>
-        </Box>
-      </Modal>
+      </SidePanelModal>
 
       {/* Spacious Full-Workspace Editor for Subscription Content with Live Node Preview */}
       <CodeWorkspaceDialog

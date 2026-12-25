@@ -129,8 +129,11 @@ function toMihomo(node) {
   if (c.packet_encoding) out['packet-encoding'] = c.packet_encoding;
   applyMihomoTls(out, c.tls, { sniField: 'servername', emitTlsFlag: true, supportsReality: true });
   applyMihomoTransport(out, c.transport, { tlsEnabled: Boolean(c.tls?.enabled) });
-  const smux = buildMihomoSmux(c.multiplex);
-  if (smux) out.smux = smux;
+  // Mihomo also rejects smux when flow (e.g. xtls-rprx-vision) is enabled
+  if (!c.flow) {
+    const smux = buildMihomoSmux(c.multiplex);
+    if (smux) out.smux = smux;
+  }
   return out;
 }
 

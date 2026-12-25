@@ -70,6 +70,117 @@ export function isPrivateOrReservedIp(ip) {
   return true;
 }
 
+export function formatByteLimit(maxBytes) {
+  if (maxBytes >= 1024 * 1024 && maxBytes % (1024 * 1024) === 0) {
+    return `${maxBytes / (1024 * 1024)} MB`;
+  }
+  if (maxBytes >= 1024 && maxBytes % 1024 === 0) {
+    return `${maxBytes / 1024} KB`;
+  }
+  return `${maxBytes} bytes`;
+}
+
+/**
+ * Reject local/internal hostnames and literal private/reserved IP addresses.
+ */
+export function assertSafeTargetHostname(rawHostname) {
+  const hostname = String(rawHostname || '').replace(/^\[|\]$/g, '').toLowerCase();
+  if (
+    !hostname ||
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.internal')
+  ) {
+    throw new Error(`Blocked access to local or internal host: ${hostname}`);
+  }
+  if (net.isIP(hostname) && isPrivateOrReservedIp(hostname)) {
+    throw new Error(`Blocked request to private or reserved IP: ${hostname}`);
+  }
+  return hostname;
+}
+
+/**
+ * Read a Fetch API response body with streaming byte-cap enforcement so oversized responses
+ * are aborted before exhausting memory.
+ */
+export async function readFetchBodyWithLimit(res, maxBytes, controller = null) {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const arrayBuf = await res.arrayBuffer();
+    if (arrayBuf.byteLength > maxBytes) {
+      throw new Error(`Response body exceeds the ${formatByteLimit(maxBytes)} limit`);
+    }
+    return Buffer.from(arrayBuf).toString('utf8');
+  }
+
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore
+        }
+        controller?.abort();
+        throw new Error(`Response body exceeds the ${formatByteLimit(maxBytes)} limit`);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
+}
+
+/**
+ * Apply HTTP redirect hygiene: strip credentials across origins and downgrade
+ * non-GET/HEAD requests on 301/302/303 redirects.
+ */
+export function prepareRedirectHop(status, method, headers, body, prevUrlStr, locationHeader) {
+  const prevUrl = new URL(prevUrlStr);
+  const nextUrl = new URL(locationHeader, prevUrl);
+  let nextMethod = method;
+  let nextBody = body;
+  const nextHeaders = { ...headers };
+
+  if (nextUrl.origin !== prevUrl.origin) {
+    for (const key of Object.keys(nextHeaders)) {
+      const lower = key.toLowerCase();
+      if (lower === 'authorization' || lower === 'cookie' || lower === 'proxy-authorization') {
+        delete nextHeaders[key];
+      }
+    }
+  }
+
+  if ((status === 301 || status === 302 || status === 303) && nextMethod !== 'GET' && nextMethod !== 'HEAD') {
+    nextMethod = 'GET';
+    nextBody = undefined;
+    for (const key of Object.keys(nextHeaders)) {
+      const lower = key.toLowerCase();
+      if (lower === 'content-length' || lower === 'content-type') {
+        delete nextHeaders[key];
+      }
+    }
+  }
+
+  return {
+    nextUrl: nextUrl.toString(),
+    nextMethod,
+    nextHeaders,
+    nextBody,
+  };
+}
+
 /**
  * Validate a URL string and verify all resolved DNS records point to public IPs.
  *
@@ -89,21 +200,8 @@ export async function assertSafePublicUrl(rawUrl, options = {}) {
     throw new Error(`Disallowed URL protocol: ${parsed.protocol}`);
   }
 
-  const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (
-    !hostname ||
-    hostname === 'localhost' ||
-    hostname.endsWith('.localhost') ||
-    hostname.endsWith('.local') ||
-    hostname.endsWith('.internal')
-  ) {
-    throw new Error(`Blocked access to local/internal host: ${hostname}`);
-  }
-
+  const hostname = assertSafeTargetHostname(parsed.hostname);
   if (net.isIP(hostname)) {
-    if (isPrivateOrReservedIp(hostname)) {
-      throw new Error(`Blocked request to private or reserved IP: ${hostname}`);
-    }
     return parsed;
   }
 
@@ -137,8 +235,9 @@ export async function safeFetchText(rawUrl, options = {}) {
   const maxRedirects = options.maxRedirects ?? 3;
   const maxBytes = options.maxBytes ?? 2 * 1024 * 1024; // 2 MiB cap
   const timeoutMs = Math.min(Number(options.timeoutMs || 15000), 25000);
-  const method = (options.method || 'GET').toUpperCase();
-  const headers = options.headers || {};
+  let method = (options.method || 'GET').toUpperCase();
+  let headers = { ...(options.headers || {}) };
+  let body = options.body;
 
   let currentUrl = rawUrl;
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
@@ -146,38 +245,49 @@ export async function safeFetchText(rawUrl, options = {}) {
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let res;
     try {
-      res = await fetch(currentUrl, {
+      const res = await fetch(currentUrl, {
         method,
         headers,
-        body: method === 'GET' || method === 'HEAD' ? undefined : options.body,
+        body: method === 'GET' || method === 'HEAD' ? undefined : body,
         redirect: 'manual',
         signal: controller.signal,
       });
+
+      if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
+        try {
+          await res.body?.cancel();
+        } catch {
+          // ignore
+        }
+        if (hop === maxRedirects) {
+          throw new Error('Too many HTTP redirects');
+        }
+        const redirected = prepareRedirectHop(
+          res.status,
+          method,
+          headers,
+          body,
+          currentUrl,
+          res.headers.get('location'),
+        );
+        currentUrl = redirected.nextUrl;
+        method = redirected.nextMethod;
+        headers = redirected.nextHeaders;
+        body = redirected.nextBody;
+        continue;
+      }
+
+      const text = await readFetchBodyWithLimit(res, maxBytes, controller);
+      return {
+        status: res.status,
+        ok: res.ok,
+        url: currentUrl,
+        text,
+      };
     } finally {
       clearTimeout(timer);
     }
-
-    if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
-      if (hop === maxRedirects) {
-        throw new Error('Too many HTTP redirects');
-      }
-      currentUrl = new URL(res.headers.get('location'), currentUrl).toString();
-      continue;
-    }
-
-    const arrayBuf = await res.arrayBuffer();
-    if (arrayBuf.byteLength > maxBytes) {
-      throw new Error(`Response body exceeds limit (${maxBytes} bytes)`);
-    }
-
-    return {
-      status: res.status,
-      ok: res.ok,
-      url: currentUrl,
-      text: Buffer.from(arrayBuf).toString('utf8'),
-    };
   }
 
   throw new Error('Failed to fetch external URL');

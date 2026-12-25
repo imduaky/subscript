@@ -1,48 +1,9 @@
 import { extractUnknownFields } from '../common/merge.js';
 import { buildSingBoxTls, parseSingBoxTls, applyMihomoTls, parseMihomoTls, MIHOMO_TLS_KEYS } from '../common/tls.js';
+import { parseDurationToMs, formatMsToDuration } from '../common/units.js';
 
 export const TUIC_CONGESTION_CONTROLS = ['cubic', 'new_reno', 'bbr'];
 export const TUIC_UDP_RELAY_MODES = ['native', 'quic'];
-
-function parseDurationToMs(val) {
-  if (val === undefined || val === null || val === '') return undefined;
-  if (typeof val === 'number') {
-    return Number.isFinite(val) && val > 0 ? Math.round(val) : undefined;
-  }
-  const s = String(val).trim();
-  if (!s) return undefined;
-  if (/^\d+(?:\.\d+)?$/.test(s)) {
-    const n = Number(s);
-    return n > 0 ? Math.round(n) : undefined;
-  }
-  const tokenRe = /(\d+(?:\.\d+)?)(ms|s|m|h)/gi;
-  let total = 0;
-  let matched = false;
-  let lastIndex = 0;
-  let m;
-  while ((m = tokenRe.exec(s)) !== null) {
-    if (m.index !== lastIndex) return undefined;
-    lastIndex = tokenRe.lastIndex;
-    matched = true;
-    const num = Number(m[1]);
-    const unit = m[2].toLowerCase();
-    if (unit === 'ms') total += num;
-    else if (unit === 's') total += num * 1000;
-    else if (unit === 'm') total += num * 60_000;
-    else if (unit === 'h') total += num * 3_600_000;
-  }
-  if (!matched || lastIndex !== s.length || total <= 0) return undefined;
-  return Math.round(total);
-}
-
-function formatMsToDuration(val) {
-  if (val === undefined || val === null || val === '') return '';
-  if (typeof val === 'string' && /[a-z]/i.test(val)) return val.trim();
-  const ms = Number(val);
-  if (!Number.isFinite(ms) || ms <= 0) return '';
-  if (ms % 1000 === 0) return `${ms / 1000}s`;
-  return `${Math.round(ms)}ms`;
-}
 
 const spec = {
   type: 'tuic',
@@ -149,6 +110,8 @@ function parseMihomo(obj) {
 
 function toSingBox(node, ctx) {
   const c = node.config || {};
+  // Sing-box only supports TUIC v5 (uuid), not TUIC v4 (token without uuid)
+  if (c.token && !c.uuid) return null;
   const out = { type: 'tuic', tag: node.name, server: c.server, server_port: Number(c.server_port), uuid: c.uuid };
   if (c.password) out.password = c.password;
   if (c.congestion_control) out.congestion_control = c.congestion_control;

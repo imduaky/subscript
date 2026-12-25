@@ -148,7 +148,8 @@ export function buildSingBoxTls(tls, opts = {}) {
     if (tls.client_key_path) out.client_key_path = tls.client_key_path;
   }
 
-  const utlsEnabled = Boolean(tls.utls?.enabled || tls.utls_fingerprint);
+  const utlsExplicitDisabled = tls.utls && tls.utls.enabled === false;
+  const utlsEnabled = !utlsExplicitDisabled && Boolean(tls.utls?.enabled || tls.utls_fingerprint);
   const fp = tls.utls?.enabled ? tls.utls.fingerprint : tls.utls_fingerprint;
   if (utlsEnabled) {
     out.utls = fp ? { enabled: true, fingerprint: fp } : { enabled: true };
@@ -214,9 +215,17 @@ export function parseSingBoxTls(rawTls) {
   if (rawTls.record_fragment) parsed.record_fragment = true;
   if (rawTls.kernel_tx) parsed.kernel_tx = true;
   if (rawTls.kernel_rx) parsed.kernel_rx = true;
-  if (rawTls.client_certificate) parsed.client_certificate = rawTls.client_certificate;
+  if (rawTls.client_certificate) {
+    parsed.client_certificate = Array.isArray(rawTls.client_certificate)
+      ? rawTls.client_certificate.join('\n')
+      : rawTls.client_certificate;
+  }
   if (rawTls.client_certificate_path) parsed.client_certificate_path = rawTls.client_certificate_path;
-  if (rawTls.client_key) parsed.client_key = rawTls.client_key;
+  if (rawTls.client_key) {
+    parsed.client_key = Array.isArray(rawTls.client_key)
+      ? rawTls.client_key.join('\n')
+      : rawTls.client_key;
+  }
   if (rawTls.client_key_path) parsed.client_key_path = rawTls.client_key_path;
 
   return parsed;
@@ -262,7 +271,7 @@ export function applyMihomoTls(out, tls, opts = {}) {
   const alpn = toStringList(tls.alpn);
   if (alpn.length > 0) out.alpn = alpn;
 
-  if (supportsClientFingerprint) {
+  if (supportsClientFingerprint && !(tls.utls && tls.utls.enabled === false)) {
     const fp = tls.utls?.enabled ? tls.utls.fingerprint : tls.utls_fingerprint;
     if (fp) out['client-fingerprint'] = fp;
   }
@@ -273,11 +282,13 @@ export function applyMihomoTls(out, tls, opts = {}) {
   } else if (Array.isArray(tls.certificate_public_key_sha256) && tls.certificate_public_key_sha256[0]) {
     out.fingerprint = tls.certificate_public_key_sha256[0];
   }
-  if (tls.certificate) {
-    out.certificate = tls.certificate;
+  if (tls.certificate || tls.client_certificate) {
+    const rawCert = tls.certificate || tls.client_certificate;
+    out.certificate = Array.isArray(rawCert) ? rawCert.join('\n') : rawCert;
   }
   if (tls.private_key || tls.client_key) {
-    out['private-key'] = tls.private_key || tls.client_key;
+    const rawKey = tls.private_key || tls.client_key;
+    out['private-key'] = Array.isArray(rawKey) ? rawKey.join('\n') : rawKey;
   }
 
   if (supportsEch && tls.ech?.enabled) {

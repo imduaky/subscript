@@ -86,6 +86,7 @@ function parseMihomo(obj) {
   if (String(obj.protocol || '').toLowerCase() === 'quic') {
     config.quic = true;
   }
+  if (obj.udp === false) config.network = 'tcp';
   const uot = parseMihomoUot(obj);
   if (uot) config.udp_over_tcp = uot;
   const tls = parseMihomoTls(obj, { implicitTls: true });
@@ -127,7 +128,7 @@ function toMihomo(node, ctx) {
     type: 'naive',
     server: c.server,
     port: Number(c.server_port),
-    udp: true,
+    udp: c.network !== 'tcp',
   };
   if (c.username) out.username = c.username;
   if (c.password) out.password = c.password;

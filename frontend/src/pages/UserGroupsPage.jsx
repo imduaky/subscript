@@ -17,6 +17,11 @@ import SaveIcon from '@mui/icons-material/Save';
 import { useTranslation } from 'react-i18next';
 import { NODE_TYPE_SPECS, filterByQuery, sortItemsByLabels } from '@subscript/core';
 import { useApp } from '../context/AppContext.jsx';
+import {
+  NO_PM_SLOT_PROPS,
+  formatSourceModeLabel,
+  formatSubscriptionFormatLabel,
+} from '../utils/uiHelpers.js';
 import AppDialog from '../components/AppDialog.jsx';
 import ResizableTable from '../components/ResizableTable.jsx';
 import PlainHint from '../components/PlainHint.jsx';
@@ -172,16 +177,87 @@ export default function UserGroupsPage() {
     }
   };
 
-  const handleDelete = async (ug) => {
-    try {
-      await request(`/api/user-groups/${ug.id}`, { method: 'DELETE' });
-      setSelectedIds((prev) => prev.filter((id) => id !== ug.id));
-      notify(t('common.deleted'), 'success');
-      await loadAll();
-    } catch (err) {
-      notify(err.message, 'error');
-    }
-  };
+  const handleDelete = useCallback(
+    async (ug) => {
+      try {
+        await request(`/api/user-groups/${ug.id}`, { method: 'DELETE' });
+        setSelectedIds((prev) => prev.filter((id) => id !== ug.id));
+        notify(t('common.deleted'), 'success');
+        await loadAll();
+      } catch (err) {
+        notify(err.message, 'error');
+      }
+    },
+    [request, notify, t, loadAll],
+  );
+
+  const userNameById = useMemo(
+    () => Object.fromEntries(users.map((u) => [u.id, u.username])),
+    [users],
+  );
+  const nodeNameById = useMemo(
+    () => Object.fromEntries(globalNodes.map((n) => [n.id, n.name])),
+    [globalNodes],
+  );
+  const nodeGroupNameById = useMemo(
+    () => Object.fromEntries(globalNodeGroups.map((g) => [g.id, g.name])),
+    [globalNodeGroups],
+  );
+  const sourceNameById = useMemo(
+    () => Object.fromEntries(globalSources.map((s) => [s.id, s.name])),
+    [globalSources],
+  );
+  const pipelineNameById = useMemo(
+    () => Object.fromEntries(globalPipelines.map((p) => [p.id, p.name])),
+    [globalPipelines],
+  );
+
+  const userPickerItems = useMemo(
+    () => users.map((u) => ({ id: u.id, label: u.username, labels: u.labels || {} })),
+    [users],
+  );
+  const nodePickerItems = useMemo(
+    () =>
+      globalNodes.map((n) => ({
+        id: n.id,
+        label: n.name,
+        sublabel: NODE_TYPE_SPECS[n.type]?.label || n.type,
+        labels: n.labels || {},
+      })),
+    [globalNodes],
+  );
+  const nodeGroupPickerItems = useMemo(
+    () =>
+      globalNodeGroups.map((g) => ({
+        id: g.id,
+        label: g.name,
+        sublabel: t('groups.memberCount', { count: (g.nodeIds || []).length }),
+        labels: g.labels || {},
+      })),
+    [globalNodeGroups, t],
+  );
+  const sourcePickerItems = useMemo(
+    () =>
+      globalSources.map((s) => ({
+        id: s.id,
+        label: s.name,
+        sublabel: s.format
+          ? formatSubscriptionFormatLabel(s.format, t)
+          : formatSourceModeLabel(s.mode, t),
+        labels: s.labels || {},
+      })),
+    [globalSources, t],
+  );
+  const pipelinePickerItems = useMemo(
+    () =>
+      globalPipelines.map((p) => ({
+        id: p.id,
+        label: p.name,
+        sublabel: t('pipelines.stepCount', { count: (p.steps || []).length }),
+        labels: p.labels || {},
+      })),
+    [globalPipelines, t],
+  );
 
   const columns = useMemo(
     () => [
@@ -220,7 +296,7 @@ export default function UserGroupsPage() {
                 key={uid}
                 size="small"
                 variant="outlined"
-                label={users.find((u) => u.id === uid)?.username || uid}
+                label={userNameById[uid] || uid}
                 sx={{ height: 20, fontSize: 11 }}
               />
             ))}
@@ -247,8 +323,8 @@ export default function UserGroupsPage() {
         render: (ug) => (
           <Typography variant="caption" color="text.secondary">
             {t('userGroups.grantsSummary', {
-              nodes: ug.nodeIds.length,
-              groups: ug.nodeGroupIds.length,
+              nodes: (ug.nodeIds || []).length,
+              groups: (ug.nodeGroupIds || []).length,
               sources: (ug.subscriptionIds || []).length,
               pipelines: (ug.pipelineIds || []).length,
             })}
@@ -276,7 +352,7 @@ export default function UserGroupsPage() {
           ) : null,
       },
     ],
-    [t, users],
+    [t, userNameById, handleDelete],
   );
 
   return (
@@ -308,7 +384,7 @@ export default function UserGroupsPage() {
               size="small"
               fullWidth
               required
-              autoComplete="off"
+              slotProps={NO_PM_SLOT_PROPS}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -316,7 +392,7 @@ export default function UserGroupsPage() {
               label={t('common.description')}
               size="small"
               fullWidth
-              autoComplete="off"
+              slotProps={NO_PM_SLOT_PROPS}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
@@ -330,7 +406,7 @@ export default function UserGroupsPage() {
               </Stack>
               <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
                 {userIds.map((id) => (
-                  <Chip key={id} size="small" label={users.find((u) => u.id === id)?.username || id} />
+                  <Chip key={id} size="small" label={userNameById[id] || id} />
                 ))}
               </Box>
             </Box>
@@ -352,7 +428,7 @@ export default function UserGroupsPage() {
                   />
                 )}
                 {nodeIds.map((id) => (
-                  <Chip key={id} size="small" variant="outlined" label={globalNodes.find((n) => n.id === id)?.name || id} />
+                  <Chip key={id} size="small" variant="outlined" label={nodeNameById[id] || id} />
                 ))}
               </Box>
             </Box>
@@ -366,7 +442,7 @@ export default function UserGroupsPage() {
               </Stack>
               <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
                 {nodeGroupIds.map((id) => (
-                  <Chip key={id} size="small" variant="outlined" label={globalNodeGroups.find((g) => g.id === id)?.name || id} />
+                  <Chip key={id} size="small" variant="outlined" label={nodeGroupNameById[id] || id} />
                 ))}
               </Box>
             </Box>
@@ -380,7 +456,7 @@ export default function UserGroupsPage() {
               </Stack>
               <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
                 {subscriptionIds.map((id) => (
-                  <Chip key={id} size="small" color="info" variant="outlined" label={globalSources.find((s) => s.id === id)?.name || id} />
+                  <Chip key={id} size="small" color="info" variant="outlined" label={sourceNameById[id] || id} />
                 ))}
               </Box>
             </Box>
@@ -394,7 +470,7 @@ export default function UserGroupsPage() {
               </Stack>
               <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
                 {pipelineIds.map((id) => (
-                  <Chip key={id} size="small" color="primary" variant="outlined" label={globalPipelines.find((p) => p.id === id)?.name || id} />
+                  <Chip key={id} size="small" color="primary" variant="outlined" label={pipelineNameById[id] || id} />
                 ))}
               </Box>
             </Box>
@@ -414,7 +490,7 @@ export default function UserGroupsPage() {
         open={activePicker === 'users'}
         onClose={() => setActivePicker(null)}
         title={t('userGroups.members')}
-        items={users.map((u) => ({ id: u.id, label: u.username, labels: u.labels || {} }))}
+        items={userPickerItems}
         selectedIds={userIds}
         onChange={setUserIds}
       />
@@ -423,12 +499,7 @@ export default function UserGroupsPage() {
         open={activePicker === 'nodes'}
         onClose={() => setActivePicker(null)}
         title={t('userGroups.grantedNodes')}
-        items={globalNodes.map((n) => ({
-          id: n.id,
-          label: n.name,
-          sublabel: NODE_TYPE_SPECS[n.type]?.label || n.type,
-          labels: n.labels || {},
-        }))}
+        items={nodePickerItems}
         selectedIds={nodeIds}
         onChange={setNodeIds}
         enableLabelSelector
@@ -440,12 +511,7 @@ export default function UserGroupsPage() {
         open={activePicker === 'nodeGroups'}
         onClose={() => setActivePicker(null)}
         title={t('userGroups.grantedNodeGroups')}
-        items={globalNodeGroups.map((g) => ({
-          id: g.id,
-          label: g.name,
-          sublabel: t('groups.memberCount', { count: (g.nodeIds || []).length }),
-          labels: g.labels || {},
-        }))}
+        items={nodeGroupPickerItems}
         selectedIds={nodeGroupIds}
         onChange={setNodeGroupIds}
       />
@@ -454,12 +520,7 @@ export default function UserGroupsPage() {
         open={activePicker === 'sources'}
         onClose={() => setActivePicker(null)}
         title={t('userGroups.grantedSources')}
-        items={globalSources.map((s) => ({
-          id: s.id,
-          label: s.name,
-          sublabel: s.format || s.mode,
-          labels: s.labels || {},
-        }))}
+        items={sourcePickerItems}
         selectedIds={subscriptionIds}
         onChange={setSubscriptionIds}
       />
@@ -468,12 +529,7 @@ export default function UserGroupsPage() {
         open={activePicker === 'pipelines'}
         onClose={() => setActivePicker(null)}
         title={t('userGroups.grantedPipelines')}
-        items={globalPipelines.map((p) => ({
-          id: p.id,
-          label: p.name,
-          sublabel: t('pipelines.stepCount', { count: (p.steps || []).length }),
-          labels: p.labels || {},
-        }))}
+        items={pipelinePickerItems}
         selectedIds={pipelineIds}
         onChange={setPipelineIds}
       />

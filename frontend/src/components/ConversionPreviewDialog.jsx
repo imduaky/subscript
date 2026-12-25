@@ -16,6 +16,7 @@ import yaml from 'js-yaml';
 import { useTranslation } from 'react-i18next';
 import {
   TARGET_PLATFORMS,
+  getTargetPlatform,
   getPlatformChannels,
   getPlatformDefaultVersion,
   getPlatformVersions,
@@ -41,8 +42,9 @@ export function buildConversionPreview({
   overrides = [],
   overridePipelines = [],
 }) {
+  const fallbackLang = getTargetPlatform(target)?.defaultFormat || 'json';
   if (!nodes || nodes.length === 0) {
-    return { text: '', cycles: [], error: '', lang: target === 'mihomo' ? 'yaml' : 'json' };
+    return { text: '', cycles: [], error: '', lang: fallbackLang };
   }
   const overridesById = Object.fromEntries((overrides || []).map((o) => [o.id, o]));
   const overridePipelinesById = Object.fromEntries(
@@ -91,7 +93,7 @@ export function buildConversionPreview({
       lang: 'yaml',
     };
   } catch (err) {
-    return { text: '', cycles: [], error: err.message, lang: target === 'mihomo' ? 'yaml' : 'json' };
+    return { text: '', cycles: [], error: err.message, lang: fallbackLang };
   }
 }
 
@@ -130,10 +132,9 @@ export default function ConversionPreviewDialog({
     const nextChannel = channels.includes(channel) ? channel : 'stable';
     if (nextChannel !== channel) setChannel(nextChannel);
     const list = getPlatformVersions(target, nextChannel);
-    if (!version || !list.includes(version)) {
-      setVersion(getPlatformDefaultVersion(target, nextChannel) || list[0] || '');
-    }
-  }, [target, channel, version]);
+    const defaultVer = getPlatformDefaultVersion(target, nextChannel) || list[0] || '';
+    setVersion((prev) => (prev && list.includes(prev) ? prev : defaultVer));
+  }, [target, channel]);
 
   const preview = useMemo(() => {
     if (!open) return { text: '', cycles: [], error: '', lang: 'json' };

@@ -32,7 +32,12 @@ const SINGBOX_CLIENTS = [
 ];
 
 const UA_LANGUAGES = ['zh-Hans-CN', 'zh-Hant-TW', 'en-US', 'ru-RU', 'fa-IR'];
-const FLCLASH_PLATFORMS = ['android', 'windows', 'macos', 'linux'];
+const FLCLASH_PLATFORMS = [
+  { value: 'android', label: 'Android' },
+  { value: 'windows', label: 'Windows' },
+  { value: 'macos', label: 'macOS' },
+  { value: 'linux', label: 'Linux' },
+];
 
 const SINGBOX_VERSIONS = getPlatformVersions('sing-box', 'all');
 const MIHOMO_VERSIONS = getPlatformVersions('mihomo', 'stable');
@@ -64,12 +69,15 @@ export function parseUaToState(rawUa) {
         customUa: raw,
       };
     }
+    const ver = sb.version.full || SINGBOX_VERSIONS[0];
+    const isLegacyDefaultBuild =
+      compareVersions(ver, '1.14.0') < 0 && (sb.build === '1' || sb.build === 'Build 1');
     return {
       preset: 'sing-box-official',
-      version: sb.version.full || SINGBOX_VERSIONS[0],
+      version: ver,
       sbClient: sb.client || 'SFM',
       sbLanguage: sb.language || 'zh-Hans-CN',
-      sbDetail: sb.build || '',
+      sbDetail: isLegacyDefaultBuild ? '' : sb.build || '',
       flPlatform: 'android',
       customUa: raw,
     };
@@ -172,11 +180,9 @@ export default function UserAgentBuilder({ value = '', onChange, title, compact 
   }, [value]);
 
   const update = (patch) => {
-    setState((prev) => {
-      const next = { ...prev, ...patch };
-      onChange?.(composeUaFromState(next));
-      return next;
-    });
+    const next = { ...state, ...patch };
+    setState(next);
+    onChange?.(composeUaFromState(next));
   };
 
   const handlePresetChange = (nextPreset) => {
@@ -270,12 +276,20 @@ export default function UserAgentBuilder({ value = '', onChange, title, compact 
               size="small"
               options={versionOptions}
               value={state.version}
-              onInputChange={(_, val) => update({ version: val })}
+              onChange={(_, val) => update({ version: val ?? '' })}
+              onInputChange={(_, val, reason) => {
+                if (reason === 'input' || reason === 'clear') {
+                  update({ version: val });
+                }
+              }}
               renderInput={(params) => (
                 <TextField
                   {...params}
                   label={t('sources.uaVersion')}
-                  slotProps={{ ...params.slotProps, ...NO_PM_SLOT_PROPS }}
+                  slotProps={{
+                    ...params.slotProps,
+                    htmlInput: { ...params.inputProps, ...NO_PM_SLOT_PROPS.htmlInput },
+                  }}
                 />
               )}
             />
@@ -292,8 +306,8 @@ export default function UserAgentBuilder({ value = '', onChange, title, compact 
                 onChange={(e) => update({ flPlatform: e.target.value })}
               >
                 {FLCLASH_PLATFORMS.map((p) => (
-                  <MenuItem key={p} value={p}>
-                    {p}
+                  <MenuItem key={p.value} value={p.value}>
+                    {p.label}
                   </MenuItem>
                 ))}
               </Select>
@@ -325,12 +339,20 @@ export default function UserAgentBuilder({ value = '', onChange, title, compact 
                 size="small"
                 options={UA_LANGUAGES}
                 value={state.sbLanguage}
-                onInputChange={(_, val) => update({ sbLanguage: val })}
+                onChange={(_, val) => update({ sbLanguage: val ?? '' })}
+                onInputChange={(_, val, reason) => {
+                  if (reason === 'input' || reason === 'clear') {
+                    update({ sbLanguage: val });
+                  }
+                }}
                 renderInput={(params) => (
                   <TextField
                     {...params}
                     label={t('sources.uaLanguage')}
-                    slotProps={{ ...params.slotProps, ...NO_PM_SLOT_PROPS }}
+                    slotProps={{
+                      ...params.slotProps,
+                      htmlInput: { ...params.inputProps, ...NO_PM_SLOT_PROPS.htmlInput },
+                    }}
                   />
                 )}
               />

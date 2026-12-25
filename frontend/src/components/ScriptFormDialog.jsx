@@ -16,6 +16,7 @@ import SaveIcon from '@mui/icons-material/Save';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../context/AppContext.jsx';
+import { NO_PM_SLOT_PROPS } from '../utils/uiHelpers.js';
 import AppDialog from './AppDialog.jsx';
 import DialogHeader from './DialogHeader.jsx';
 import CodeEditor from './CodeEditor.jsx';
@@ -68,7 +69,7 @@ export async function produce({ lib, config, user, secret, ua, prev, response, l
     nodes = lib.parseNodes(content, { format: platform || "auto" }).nodes || [];
   }
   return nodes.map((n) => {
-    if (n.name.includes("香港")) {
+    if (n.name.includes("HK")) {
       n.nodeMeta.label.Location = "HKG";
     }
     return n;
@@ -81,7 +82,8 @@ export async function produce({ lib, config, user, secret, ua, prev, response, l
  * Reusable Create / Edit Script Dialog supporting all Script Library categories:
  * - `request`: Request Script (`configure` + `produce`)
  * - `node_group`: NodeGroup Filter Script (`export default function (nodes, { group, lib })`)
- * - `node`: Single Node Script (`export default function (node, { lib, rawNode, labels })`)
+ * - `node`: Single Node Script (`export default function (node, { lib, targetPlatform, version, labels })`)
+ * - `subscribe`: Subscription Source Script (`export default function (content, { lib, platform, response })`)
  */
 export default function ScriptFormDialog({
   open,
@@ -139,7 +141,7 @@ export default function ScriptFormDialog({
   const handleScriptTypeChange = (nextType) => {
     const isUntouched = !code.trim() || Object.values(SCRIPT_TEMPLATES).includes(code);
     setScriptType(nextType);
-    if (!editing || isUntouched) {
+    if (isUntouched) {
       setCode(SCRIPT_TEMPLATES[nextType] || SCRIPT_TEMPLATES.request);
     }
   };
@@ -175,27 +177,27 @@ export default function ScriptFormDialog({
     Boolean(name.trim()) &&
     (sourceType === 'remote' ? Boolean(remoteUrl.trim()) : Boolean(code.trim()));
 
+  const dialogTitle = editing ? t('scripts.editScript') : t('scripts.createScript');
+
   return (
-    <AppDialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-      <DialogHeader
-        title={editing ? t('scripts.editScript') : t('scripts.createScript')}
-        onClose={onClose}
-      />
-      <DialogContent dividers>
-        <Stack spacing={2} sx={{ pt: 0.5 }}>
-          <Grid container spacing={1.5}>
-            <Grid size={{ xs: 12, sm: 5 }}>
-              <TextField
-                label={t('common.name')}
-                size="small"
-                fullWidth
-                required
-                autoComplete="off"
-                disabled={isReadOnly}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </Grid>
+    <>
+      <AppDialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+        <DialogHeader title={dialogTitle} onClose={onClose} />
+        <DialogContent dividers>
+          <Stack spacing={2} sx={{ pt: 0.5 }}>
+            <Grid container spacing={1.5}>
+              <Grid size={{ xs: 12, sm: 5 }}>
+                <TextField
+                  label={t('common.name')}
+                  size="small"
+                  fullWidth
+                  required
+                  slotProps={NO_PM_SLOT_PROPS}
+                  disabled={isReadOnly}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </Grid>
             <Grid size={{ xs: 6, sm: 4 }}>
               <FormControl fullWidth size="small" required disabled={isReadOnly || lockScriptType || Boolean(editing)}>
                 <InputLabel>{t('scripts.scriptType')}</InputLabel>
@@ -230,7 +232,7 @@ export default function ScriptFormDialog({
             label={t('common.description')}
             size="small"
             fullWidth
-            autoComplete="off"
+            slotProps={NO_PM_SLOT_PROPS}
             disabled={isReadOnly}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
@@ -290,13 +292,14 @@ export default function ScriptFormDialog({
           )}
         </Stack>
       </DialogContent>
-      {!isReadOnly && (
-        <DialogActions>
-          <Button variant="contained" startIcon={<SaveIcon />} onClick={handleSave} disabled={!canSave}>
-            {t('common.save')}
-          </Button>
-        </DialogActions>
-      )}
+        {!isReadOnly && (
+          <DialogActions>
+            <Button variant="contained" startIcon={<SaveIcon />} onClick={handleSave} disabled={!canSave}>
+              {t('common.save')}
+            </Button>
+          </DialogActions>
+        )}
+      </AppDialog>
 
       <CodeWorkspaceDialog
         open={ideOpen}
@@ -306,10 +309,10 @@ export default function ScriptFormDialog({
         language="javascript"
         value={code}
         defaultTemplate={SCRIPT_TEMPLATES[scriptType] || SCRIPT_TEMPLATES.request}
-        title={name ? `${t('scripts.editScript')} · ${name}` : t('scripts.editorWorkspaceTitle')}
+        title={name ? `${dialogTitle} · ${name}` : dialogTitle}
         readOnly={isReadOnly}
         onApply={setCode}
       />
-    </AppDialog>
+    </>
   );
 }

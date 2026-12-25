@@ -79,10 +79,24 @@ export default function ScriptBindingPicker({
           ? binding.anonymousCode
           : resolveTemplate();
       onChange({ mode: 'anonymous', scriptId: '', pipelineId: '', anonymousCode: starter });
+    } else if (matchingScripts.length > 0) {
+      onChange({
+        mode: 'script',
+        scriptId: matchingScripts[0].id,
+        pipelineId: '',
+        anonymousCode: '',
+      });
+    } else if (matchingPipelines.length > 0) {
+      onChange({
+        mode: 'pipeline',
+        scriptId: '',
+        pipelineId: matchingPipelines[0].id,
+        anonymousCode: '',
+      });
     } else {
       onChange({
         mode: 'script',
-        scriptId: matchingScripts[0]?.id || '',
+        scriptId: '',
         pipelineId: '',
         anonymousCode: '',
       });
@@ -194,7 +208,7 @@ export default function ScriptBindingPicker({
                 <InputLabel>{t('nav.scripts')}</InputLabel>
                 <Select
                   label={t('nav.scripts')}
-                  value={binding.scriptId}
+                  value={matchingScripts.some((s) => s.id === binding.scriptId) ? binding.scriptId : ''}
                   onChange={(e) => onChange({ ...binding, scriptId: e.target.value })}
                 >
                   {matchingScripts.map((s) => (
@@ -210,10 +224,12 @@ export default function ScriptBindingPicker({
           {binding.mode === 'pipeline' && (
             <Grid size={{ xs: 12, sm: 7 }}>
               <FormControl fullWidth size="small" required>
-                <InputLabel>Pipeline</InputLabel>
+                <InputLabel>{t('subscriptions.pipeline')}</InputLabel>
                 <Select
-                  label="Pipeline"
-                  value={binding.pipelineId}
+                  label={t('subscriptions.pipeline')}
+                  value={
+                    matchingPipelines.some((p) => p.id === binding.pipelineId) ? binding.pipelineId : ''
+                  }
                   onChange={(e) => onChange({ ...binding, pipelineId: e.target.value })}
                 >
                   {matchingPipelines.map((p) => (

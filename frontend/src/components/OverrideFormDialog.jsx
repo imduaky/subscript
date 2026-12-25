@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next';
 import { TARGET_PLATFORMS } from '@subscript/core';
 import { useApp } from '../context/AppContext.jsx';
 import { localDb } from '../services/localDb.js';
+import { NO_PM_SLOT_PROPS } from '../utils/uiHelpers.js';
 import AppDialog from './AppDialog.jsx';
 import DialogHeader from './DialogHeader.jsx';
 import CodeEditor from './CodeEditor.jsx';
@@ -102,7 +103,7 @@ export default function OverrideFormDialog({
   const handleFormatChange = (nextFmt) => {
     const isUntouched = !contentText.trim() || Object.values(OVERRIDE_TEMPLATES).includes(contentText);
     setFormat(nextFmt);
-    if (!editing || isUntouched) {
+    if (isUntouched) {
       setContentText(OVERRIDE_TEMPLATES[nextFmt] || '');
     }
   };
@@ -154,27 +155,27 @@ export default function OverrideFormDialog({
     Boolean(name.trim()) &&
     (sourceType === 'remote' ? Boolean(remoteUrl.trim()) : Boolean(contentText.trim()));
 
+  const dialogTitle = editing ? t('overrides.editOverride') : t('overrides.createOverride');
+
   return (
-    <AppDialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-      <DialogHeader
-        title={editing ? t('overrides.editOverride') : t('overrides.createOverride')}
-        onClose={onClose}
-      />
-      <DialogContent dividers>
-        <Stack spacing={2} sx={{ pt: 0.5 }}>
-          <Grid container spacing={1.5}>
-            <Grid size={{ xs: 12, sm: isBackend ? 4 : 5 }}>
-              <TextField
-                label={t('common.name')}
-                fullWidth
-                size="small"
-                required
-                autoComplete="off"
-                disabled={isAnon}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </Grid>
+    <>
+      <AppDialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+        <DialogHeader title={dialogTitle} onClose={onClose} />
+        <DialogContent dividers>
+          <Stack spacing={2} sx={{ pt: 0.5 }}>
+            <Grid container spacing={1.5}>
+              <Grid size={{ xs: 12, sm: isBackend ? 4 : 5 }}>
+                <TextField
+                  label={t('common.name')}
+                  fullWidth
+                  size="small"
+                  required
+                  slotProps={NO_PM_SLOT_PROPS}
+                  disabled={isAnon}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </Grid>
             <Grid size={{ xs: 6, sm: isBackend ? 3 : 3.5 }}>
               <FormControl fullWidth size="small" required disabled={isAnon}>
                 <InputLabel>{t('overrides.target')}</InputLabel>
@@ -264,13 +265,14 @@ export default function OverrideFormDialog({
           )}
         </Stack>
       </DialogContent>
-      {!isAnon && (
-        <DialogActions>
-          <Button variant="contained" startIcon={<SaveIcon />} onClick={handleSave} disabled={!canSubmit}>
-            {t('common.save')}
-          </Button>
-        </DialogActions>
-      )}
+        {!isAnon && (
+          <DialogActions>
+            <Button variant="contained" startIcon={<SaveIcon />} onClick={handleSave} disabled={!canSubmit}>
+              {t('common.save')}
+            </Button>
+          </DialogActions>
+        )}
+      </AppDialog>
 
       <CodeWorkspaceDialog
         open={ideOpen}
@@ -279,10 +281,10 @@ export default function OverrideFormDialog({
         language={format === 'js' ? 'javascript' : format}
         value={contentText}
         defaultTemplate={OVERRIDE_TEMPLATES[format] || OVERRIDE_TEMPLATES.js}
-        title={name ? `${t('overrides.editOverride')} · ${name}` : t('scripts.editorWorkspaceTitle')}
+        title={name ? `${dialogTitle} · ${name}` : dialogTitle}
         readOnly={isAnon}
         onApply={(nextText) => setContentText(nextText)}
       />
-    </AppDialog>
+    </>
   );
 }

@@ -66,6 +66,14 @@ export async function refreshSubscriptionSource(db, config, sourceId, options = 
       throw new Error(errMsg);
     }
 
+    // Re-read the latest DB row immediately before persisting so concurrent edits to URL/proxy/headers/format
+    // made while the network fetch was in flight are never clobbered.
+    const latestRow = db.raw.prepare(`SELECT * FROM subscription_sources WHERE id = ?`).get(sourceId);
+    if (!latestRow) {
+      throw new Error('Subscription source was deleted during refresh');
+    }
+    const latestSource = db.hydrateSubscriptionSource(latestRow, { includeSecrets: true });
+
     const fetchResponse = {
       status: res.status,
       statusText: res.statusText || '',
@@ -76,7 +84,7 @@ export async function refreshSubscriptionSource(db, config, sourceId, options = 
     };
 
     // Pin format once auto-detected; skip detection if format is already pinned (unless redetect requested)
-    let nextFormat = source.format || '';
+    let nextFormat = latestSource.format || '';
     if (!nextFormat || options.redetectFormat) {
       const detected = detectSubscriptionFormat(res.text);
       if (detected) nextFormat = detected;
@@ -84,9 +92,9 @@ export async function refreshSubscriptionSource(db, config, sourceId, options = 
 
     const contentHash = hashSubscriptionContent(res.text);
     const nextPayload = {
-      url: source.url,
-      proxyUrl: source.proxyUrl || '',
-      headers: source.headers || {},
+      url: latestSource.url,
+      proxyUrl: latestSource.proxyUrl || '',
+      headers: latestSource.headers || {},
       rawContent: res.text,
       fetchResponse,
     };
@@ -142,52 +150,65 @@ export async function refreshSubscriptionSource(db, config, sourceId, options = 
 export function createSubscriptionScheduler(db, config, logger = null) {
   let timer = null;
   let runningTick = false;
+  let stopped = false;
+  let activeTickPromise = null;
 
   const tick = async (options = {}) => {
-    if (runningTick) return { checked: 0, refreshed: 0, failed: 0 };
+    if (stopped || runningTick) return { checked: 0, refreshed: 0, failed: 0 };
     runningTick = true;
-    let checked = 0;
-    let refreshed = 0;
-    let failed = 0;
 
-    try {
-      const now = Date.now();
-      const rows = db.raw
-        .prepare(
-          `SELECT id, name, auto_interval_sec, last_fetched_at
-           FROM subscription_sources
-           WHERE mode = 'auto'`,
-        )
-        .all();
+    const run = (async () => {
+      let checked = 0;
+      let refreshed = 0;
+      let failed = 0;
 
-      for (const row of rows) {
-        checked += 1;
-        const intervalMs = Math.max(60, Number(row.auto_interval_sec || 3600)) * 1000;
-        const lastAt = Number(row.last_fetched_at || 0);
-        if (!options.force && lastAt > 0 && now - lastAt < intervalMs) {
-          continue;
-        }
-        try {
-          await refreshSubscriptionSource(db, config, row.id, options);
-          refreshed += 1;
-        } catch (err) {
-          failed += 1;
-          if (logger && typeof logger.warn === 'function') {
-            logger.warn({ sourceId: row.id, name: row.name, err: err.message }, 'Auto-pull subscription failed');
+      try {
+        const now = Date.now();
+        const rows = db.raw
+          .prepare(
+            `SELECT id, name, auto_interval_sec, last_fetched_at
+             FROM subscription_sources
+             WHERE mode = 'auto'`,
+          )
+          .all();
+
+        for (const row of rows) {
+          if (stopped) break;
+          checked += 1;
+          const rawInterval = Number(row.auto_interval_sec || 3600);
+          const intervalMs = Math.max(60, Number.isFinite(rawInterval) ? rawInterval : 3600) * 1000;
+          const lastAt = Number(row.last_fetched_at || 0);
+          if (!options.force && lastAt > 0 && now - lastAt < intervalMs) {
+            continue;
+          }
+          try {
+            await refreshSubscriptionSource(db, config, row.id, options);
+            refreshed += 1;
+          } catch (err) {
+            failed += 1;
+            if (logger && typeof logger.warn === 'function') {
+              logger.warn({ sourceId: row.id, name: row.name, err: err.message }, 'Auto-pull subscription failed');
+            }
           }
         }
+      } finally {
+        runningTick = false;
+        activeTickPromise = null;
       }
-    } finally {
-      runningTick = false;
-    }
 
-    return { checked, refreshed, failed };
+      return { checked, refreshed, failed };
+    })();
+
+    activeTickPromise = run;
+    return run;
   };
 
-  const intervalMs = Number(config.subscriptionSchedulerIntervalMs ?? 30000);
+  const rawIntervalMs = Number(config.subscriptionSchedulerIntervalMs ?? 30000);
+  const intervalMs = Number.isFinite(rawIntervalMs) ? rawIntervalMs : 30000;
 
   return {
     start() {
+      stopped = false;
       if (timer || intervalMs <= 0) return;
       timer = setInterval(() => {
         tick().catch(() => {});
@@ -196,10 +217,14 @@ export function createSubscriptionScheduler(db, config, logger = null) {
         timer.unref();
       }
     },
-    stop() {
+    async stop() {
+      stopped = true;
       if (timer) {
         clearInterval(timer);
         timer = null;
+      }
+      if (activeTickPromise) {
+        await activeTickPromise.catch(() => {});
       }
     },
     tick,

@@ -1,38 +1,6 @@
 import { extractUnknownFields } from '../common/merge.js';
 import { buildSingBoxTls, parseSingBoxTls, applyMihomoTls, parseMihomoTls, MIHOMO_TLS_KEYS } from '../common/tls.js';
-
-/**
- * Parse a bandwidth string or number into integer Mbps (minimum 1 when positive).
- * Supports `"1 Gbps"` -> `1000`, `"100 Mbps"` -> `100`, `"500 Kbps"` -> `1`, `"50"` -> `50`.
- */
-function parseBandwidthMbps(val) {
-  if (val === undefined || val === null || val === '') return undefined;
-  if (typeof val === 'number') {
-    return Number.isFinite(val) && val > 0 ? Math.max(1, Math.round(val)) : undefined;
-  }
-  const str = String(val).trim();
-  if (!str) return undefined;
-  const match = str.match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z/]*)$/);
-  if (!match) return undefined;
-  const num = Number(match[1]);
-  if (!Number.isFinite(num) || num <= 0) return undefined;
-  const rawUnit = match[2] || '';
-  const unit = rawUnit.toLowerCase();
-
-  let mbps;
-  if (rawUnit === 'GBps' || rawUnit === 'GB/s') mbps = num * 8000;
-  else if (rawUnit === 'MBps' || rawUnit === 'MB/s') mbps = num * 8;
-  else if (rawUnit === 'KBps' || rawUnit === 'KB/s') mbps = (num * 8) / 1000;
-  else if (rawUnit === 'Bps' || rawUnit === 'B/s') mbps = (num * 8) / 1_000_000;
-  else if (unit === '' || unit === 'mbps' || unit === 'm' || unit === 'mb/s') mbps = num;
-  else if (unit === 'gbps' || unit === 'g' || unit === 'gb/s') mbps = num * 1000;
-  else if (unit === 'tbps' || unit === 't' || unit === 'tb/s') mbps = num * 1_000_000;
-  else if (unit === 'kbps' || unit === 'k' || unit === 'kb/s') mbps = num / 1000;
-  else if (unit === 'bps' || unit === 'b' || unit === 'b/s') mbps = num / 1_000_000;
-  else mbps = num;
-
-  return Math.max(1, Math.round(mbps));
-}
+import { parseBandwidthMbps } from '../common/units.js';
 
 const spec = {
   type: 'hysteria',

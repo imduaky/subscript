@@ -2,12 +2,12 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Autocomplete, Box, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import {
-  getTargetPlatform,
   getPlatformVersions,
   parseVersionRangeBounds,
   formatVersionRangeBounds,
 } from '@subscript/core';
 import { useApp } from '../context/AppContext.jsx';
+import { NO_PM_SLOT_PROPS } from '../utils/uiHelpers.js';
 
 /**
  * Searchable Min - Max version range selector producing canonical `1.11.0 - *` format.
@@ -20,7 +20,6 @@ export default function VersionRangeInput({ target = 'sing-box', value = '', onC
   const { t } = useTranslation();
   const { mode, request } = useApp();
 
-  const platform = useMemo(() => getTargetPlatform(target), [target]);
   const [versions, setVersions] = useState(() => getPlatformVersions(target, 'all'));
 
   useEffect(() => {
@@ -41,9 +40,19 @@ export default function VersionRangeInput({ target = 'sing-box', value = '', onC
     return () => {
       cancelled = true;
     };
-  }, [target, mode, request, platform]);
+  }, [target, mode, request]);
 
   const { min, max } = useMemo(() => parseVersionRangeBounds(value), [value]);
+  const [minInput, setMinInput] = useState(min);
+  const [maxInput, setMaxInput] = useState(max);
+
+  useEffect(() => {
+    setMinInput(min);
+  }, [min]);
+
+  useEffect(() => {
+    setMaxInput(max);
+  }, [max]);
 
   const options = useMemo(() => ['*', ...versions], [versions]);
 
@@ -61,7 +70,7 @@ export default function VersionRangeInput({ target = 'sing-box', value = '', onC
     onChange(formatVersionRangeBounds(min, nextMax));
   };
 
-  const renderBoundSelect = (boundLabel, boundValue, onBoundChange) => (
+  const renderBoundSelect = (boundLabel, boundValue, boundInput, setBoundInput, onBoundChange) => (
     <Autocomplete
       freeSolo
       size="small"
@@ -69,30 +78,45 @@ export default function VersionRangeInput({ target = 'sing-box', value = '', onC
       options={options}
       filterOptions={filterOptions}
       value={boundValue}
-      inputValue={boundValue}
-      onChange={(_, newVal) => onBoundChange(newVal ?? '*')}
+      inputValue={boundInput}
+      onChange={(_, newVal) => {
+        const resolved = newVal ?? '*';
+        setBoundInput(resolved);
+        onBoundChange(resolved);
+      }}
       onInputChange={(_, newInput, reason) => {
         if (reason === 'input' || reason === 'clear') {
-          onBoundChange(newInput || '*');
+          setBoundInput(newInput);
+          if (newInput.trim()) {
+            onBoundChange(newInput.trim());
+          }
         }
       }}
+      onBlur={() => {
+        const trimmed = String(boundInput || '').trim();
+        const resolved = trimmed || '*';
+        setBoundInput(resolved);
+        onBoundChange(resolved);
+      }}
       getOptionLabel={(opt) => (opt === '*' ? '*' : String(opt))}
-      renderOption={(props, opt) => (
-        <li {...props} key={opt}>
-          {opt === '*' ? t('overrides.versionAny') : opt}
-        </li>
-      )}
+      renderOption={(props, opt) => {
+        const { key: _key, ...liProps } = props;
+        return (
+          <li {...liProps} key={opt}>
+            {opt === '*' ? t('overrides.versionAny') : opt}
+          </li>
+        );
+      }}
       sx={{ flex: 1 }}
       renderInput={(params) => (
         <TextField
           {...params}
           label={boundLabel}
-          autoComplete="off"
           slotProps={{
+            ...params.slotProps,
             htmlInput: {
               ...params.inputProps,
-              autoComplete: 'off',
-              'data-1p-ignore': 'true',
+              ...NO_PM_SLOT_PROPS.htmlInput,
             },
           }}
         />
@@ -106,11 +130,11 @@ export default function VersionRangeInput({ target = 'sing-box', value = '', onC
         {t('overrides.versionRange')} {value ? `(${value})` : ''}
       </Typography>
       <Stack direction="row" spacing={1} alignItems="center">
-        {renderBoundSelect(t('common.minVersion'), min, handleMinChange)}
+        {renderBoundSelect(t('common.minVersion'), min, minInput, setMinInput, handleMinChange)}
         <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 600 }}>
           -
         </Typography>
-        {renderBoundSelect(t('common.maxVersion'), max, handleMaxChange)}
+        {renderBoundSelect(t('common.maxVersion'), max, maxInput, setMaxInput, handleMaxChange)}
       </Stack>
     </Box>
   );

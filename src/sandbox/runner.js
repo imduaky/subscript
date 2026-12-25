@@ -40,12 +40,14 @@ import {
   parseInternalNode,
   parseSingBoxNodes,
   parseMihomoNodes,
+  getPlatformDefaultVersion,
   detectCycles,
   deepMerge,
 } from '@subscript/core';
 import { transformUserScript } from './esm-transform.js';
 import { safeFetchText } from './ssrf.js';
 import { resolveScriptSource, resolveOverrideSpec } from './remoteScript.js';
+import { isOwnerUser } from '../routes/helpers.js';
 
 const SANDBOX_BOOTSTRAP_CODE = `
 (function initSubScriptRuntime() {
@@ -392,12 +394,7 @@ const SANDBOX_BOOTSTRAP_CODE = `
       const platformUa =
         target === 'sing-box' ? uaApi.parseSingBox(initOpts.ua) : uaApi.parseMihomo(initOpts.ua);
       const requestedChannel = target === 'sing-box' && initOpts.channel === 'testing' ? 'testing' : 'stable';
-      const defaultVer =
-        target === 'sing-box'
-          ? requestedChannel === 'testing'
-            ? '1.15.0-beta.6'
-            : '1.14.11'
-          : '1.19.36';
+      const defaultVer = String(__callSync('getDefaultVersion', target, requestedChannel));
       const resolvedVersion =
         initOpts.version ||
         (target === 'sing-box'
@@ -479,6 +476,7 @@ const SANDBOX_BOOTSTRAP_CODE = `
 
       return {
         version: resolvedVersion,
+        channel: requestedChannel,
         semver: resolvedSemver,
         target,
         ua: platformUa,
@@ -544,6 +542,13 @@ const SANDBOX_BOOTSTRAP_CODE = `
     return { lib, uaApi, user, secret, logger };
   }
 
+  function extractRequestUa(reqHeaders) {
+    for (const [k, v] of Object.entries(reqHeaders || {})) {
+      if (k.toLowerCase() === 'user-agent') return String(v || '');
+    }
+    return '';
+  }
+
   globalThis.__runSubScriptModule = async function __runSubScriptModule(
     wrappedCode,
     mode,
@@ -597,11 +602,7 @@ const SANDBOX_BOOTSTRAP_CODE = `
       },
     };
 
-    const reqHeadersLower = {};
-    for (const [k, v] of Object.entries(input.request?.headers || {})) {
-      reqHeadersLower[k.toLowerCase()] = v;
-    }
-    const requestUa = String(reqHeadersLower['user-agent'] || '');
+    const requestUa = extractRequestUa(input.request?.headers);
     const { lib, uaApi, user, secret, logger } = buildRuntimeContext(input, requestUa);
     const parsedUa = uaApi.parse(requestUa);
 
@@ -698,11 +699,7 @@ const SANDBOX_BOOTSTRAP_CODE = `
    */
   globalThis.__runSubscribeScript = async function __runSubscribeScript(code, inputJson) {
     const input = JSON.parse(inputJson || '{}');
-    const reqHeadersLower = {};
-    for (const [k, v] of Object.entries(input.request?.headers || {})) {
-      reqHeadersLower[k.toLowerCase()] = v;
-    }
-    const requestUa = String(reqHeadersLower['user-agent'] || '');
+    const requestUa = extractRequestUa(input.request?.headers);
     const { lib, uaApi, user, secret, logger } = buildRuntimeContext(input, requestUa);
     const parsedUa = uaApi.parse(requestUa);
     const enrichedRequest = {
@@ -740,7 +737,9 @@ const SANDBOX_BOOTSTRAP_CODE = `
       const cleaned = res.nodes.filter((item) => item && typeof item === 'object');
       return JSON.stringify({ kind: 'nodes', nodes: cleaned });
     }
-    throw new Error('Subscribe script must return an array of internal nodes, undefined, or null');
+    throw new Error(
+      'Subscribe script must return a node array, a raw text string, undefined, or null',
+    );
   };
 
   /**
@@ -868,30 +867,64 @@ export function resolveEffectiveConfig(schema, savedValues = {}, request = { que
   return resolved;
 }
 
-export async function inspectScriptConfigure(code, options = {}) {
-  const wrappedCode = transformUserScript(code);
-  const isolate = new ivm.Isolate({ memoryLimit: options.memoryLimitMb || 32 });
+/**
+ * Run a sandbox task inside a freshly allocated V8 Isolate with both CPU and wall-clock timeouts
+ * and guaranteed cleanup on completion, error, or timeout.
+ */
+async function runInIsolate({ memoryLimitMb = 64, timeoutMs = 15000, label = 'Script', setup, run }) {
+  const isolate = new ivm.Isolate({ memoryLimit: memoryLimitMb });
+  let wallTimer;
   try {
     const context = await isolate.createContext();
-    await attachPureLibHostBridges(context.global, []);
+    if (setup) await setup(context);
     await context.eval(SANDBOX_BOOTSTRAP_CODE);
-    const rawJson = await context.evalClosure(
-      'return globalThis.__runSubScriptModule($0, $1, $2);',
-      [wrappedCode, 'configure', '{}'],
-      {
+
+    const timeoutPromise = new Promise((_, reject) => {
+      wallTimer = setTimeout(() => {
+        try {
+          if (!isolate.isDisposed) isolate.dispose();
+        } catch {
+          // ignore
+        }
+        reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+    });
+
+    return await Promise.race([run(context, timeoutMs), timeoutPromise]);
+  } finally {
+    clearTimeout(wallTimer);
+    try {
+      if (!isolate.isDisposed) isolate.dispose();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export async function inspectScriptConfigure(code, options = {}) {
+  const wrappedCode = transformUserScript(code);
+  const timeoutMs = Math.min(options.timeoutMs || 5000, 10000);
+  const rawJson = await runInIsolate({
+    memoryLimitMb: options.memoryLimitMb || 32,
+    timeoutMs,
+    label: 'Script configure()',
+    setup: (context) => attachPureLibHostBridges(context.global, []),
+    run: (context, ms) =>
+      context.evalClosure('return globalThis.__runSubScriptModule($0, $1, $2);', [wrappedCode, 'configure', '{}'], {
         arguments: { copy: true },
         result: { promise: true, copy: true },
-        timeout: Math.min(options.timeoutMs || 5000, 10000),
-      },
-    );
-    return normalizeConfigureSchema(JSON.parse(rawJson));
-  } finally {
-    isolate.dispose();
-  }
+        timeout: ms,
+      }),
+  });
+  return normalizeConfigureSchema(JSON.parse(rawJson));
 }
 
 async function attachPureLibHostBridges(jail, groups = []) {
   await jail.set('__host_parseUa', new ivm.Callback((rawUa) => JSON.stringify(parseUserAgent(rawUa))));
+  await jail.set(
+    '__host_getDefaultVersion',
+    new ivm.Callback((target, channel) => getPlatformDefaultVersion(target, channel || 'stable')),
+  );
   await jail.set(
     '__host_parseSingBoxUa',
     new ivm.Callback((rawUa) => JSON.stringify(parseSingBoxUa(rawUa))),
@@ -1304,47 +1337,37 @@ export async function executeNodeGroupPipeline({
   for (const script of scriptSteps) {
     if (script.enabled === false) continue;
     const code = await resolveScriptSource(script, db, options);
-    const isolate = new ivm.Isolate({ memoryLimit: memoryLimitMb });
-    try {
-      const context = await isolate.createContext();
-      await attachCommonHostBridges(context.global, {
-        user,
-        db,
-        script,
-        nodes: currentNodes,
-        groups: [group],
-        overridesById: {},
-        overridePipelinesById: {},
-        audit,
-        timeoutMs,
-        fetcherFn,
-      });
-      await context.eval(SANDBOX_BOOTSTRAP_CODE);
-
-      const inputJson = JSON.stringify({
-        userId: user.id,
-        group: { id: group.id, name: group.name, labels: group.labels || {} },
-        nodes: currentNodes,
-      });
-
-      const rawOut = await context.evalClosure(
-        'return globalThis.__runNodeGroupScript($0, $1);',
-        [code, inputJson],
-        {
+    const inputJson = JSON.stringify({
+      userId: user.id,
+      group: { id: group.id, name: group.name, labels: group.labels || {} },
+      nodes: currentNodes,
+    });
+    const rawOut = await runInIsolate({
+      memoryLimitMb,
+      timeoutMs,
+      label: `NodeGroup script "${script.name}"`,
+      setup: (context) =>
+        attachCommonHostBridges(context.global, {
+          user,
+          db,
+          script,
+          nodes: currentNodes,
+          groups: [group],
+          overridesById: {},
+          overridePipelinesById: {},
+          audit,
+          timeoutMs,
+          fetcherFn,
+        }),
+      run: (context, ms) =>
+        context.evalClosure('return globalThis.__runNodeGroupScript($0, $1);', [code, inputJson], {
           arguments: { copy: true },
           result: { promise: true, copy: true },
-          timeout: timeoutMs,
-        },
-      );
-      const parsed = JSON.parse(rawOut);
-      currentNodes = Array.isArray(parsed.nodes) ? parsed.nodes : [];
-    } finally {
-      try {
-        if (!isolate.isDisposed) isolate.dispose();
-      } catch {
-        // ignore
-      }
-    }
+          timeout: ms,
+        }),
+    });
+    const parsed = JSON.parse(rawOut);
+    currentNodes = Array.isArray(parsed.nodes) ? parsed.nodes : [];
   }
 
   return currentNodes;
@@ -1378,8 +1401,15 @@ function normalizeSubscriptionOutputNodes(rawList, source) {
       return;
     }
 
-    const existingId = item.nodeMeta?.id || item.id;
-    const stableId = existingId ? String(existingId) : `sub:${source?.id || 'draft'}:${idx}`;
+    // Always namespace subscription node IDs so an untrusted subscribe script can never spoof a manual DB node UUID.
+    const prefix = `subnode:${source?.id || 'draft'}:`;
+    const rawId = item.nodeMeta?.id || item.id;
+    const rawIdStr = rawId ? String(rawId) : '';
+    const stableId = rawIdStr
+      ? rawIdStr.startsWith(prefix)
+        ? rawIdStr
+        : `${prefix}${rawIdStr}`
+      : `${prefix}${idx}`;
     nodes.push({
       ...res.node,
       id: stableId,
@@ -1410,6 +1440,16 @@ function resolveRequestUaCacheKey(request) {
     return `mh:${mh.coreVersion?.full || mh.version?.full}`;
   }
   return crypto.createHash('sha256').update(rawUa).digest('hex').slice(0, 10);
+}
+
+function parseAndNormalizeSubscriptionText(text, source) {
+  const parsed = parseImportText(text, { format: source?.format || 'auto' });
+  const withMeta = (parsed.nodes || []).map((n) => toInternalNode(n));
+  const norm = normalizeSubscriptionOutputNodes(withMeta, source);
+  return {
+    nodes: norm.nodes,
+    warnings: [...(parsed.warnings || []), ...norm.warnings],
+  };
 }
 
 /**
@@ -1461,13 +1501,20 @@ export async function executeSubscriptionSource({
     crypto.createHash('sha256').update(rawContent, 'utf8').digest('hex').slice(0, 16);
   const formatKey = source.format || 'auto';
   const uaKey = resolveRequestUaCacheKey(request);
+  // Scope script-processed cache entries by user ID (and request query when present) to prevent cross-user leakage
+  const userScopeKey = resolvedScripts.length > 0 ? `u:${user?.id || 'anon'}` : 'shared';
+  const queryEntries = Object.entries(request?.query || {}).sort(([a], [b]) => a.localeCompare(b));
+  const queryKey =
+    resolvedScripts.length > 0 && queryEntries.length > 0
+      ? crypto.createHash('sha256').update(JSON.stringify(queryEntries)).digest('hex').slice(0, 8)
+      : 'q0';
   const canUseCache =
     Boolean(source.id) &&
     source.cacheEnabled !== false &&
     !options.bypassCache &&
     !options.skipCache &&
     Boolean(db?.getEncryptedCache);
-  const cacheKey = `sub_src:${source.id}:${contentHash}:${formatKey}:${scriptFingerprint}:${uaKey}`;
+  const cacheKey = `sub_src:${source.id}:${userScopeKey}:${contentHash}:${formatKey}:${scriptFingerprint}:${uaKey}:${queryKey}`;
 
   if (canUseCache) {
     const cached = db.getEncryptedCache(cacheKey);
@@ -1483,13 +1530,7 @@ export async function executeSubscriptionSource({
   let normalized;
   if (resolvedScripts.length === 0) {
     // Built-in no-script parsing for beginner-friendly zero-code usage
-    const parsed = parseImportText(rawContent, { format: source.format || 'auto' });
-    const withMeta = (parsed.nodes || []).map((n) => toInternalNode(n));
-    const norm = normalizeSubscriptionOutputNodes(withMeta, source);
-    normalized = {
-      nodes: norm.nodes,
-      warnings: [...(parsed.warnings || []), ...norm.warnings],
-    };
+    normalized = parseAndNormalizeSubscriptionText(rawContent, source);
   } else {
     const memoryLimitMb = options.memoryLimitMb || 64;
     const timeoutMs = options.timeoutMs || 20000;
@@ -1509,96 +1550,65 @@ export async function executeSubscriptionSource({
         });
       }
 
-      const isolate = new ivm.Isolate({ memoryLimit: memoryLimitMb });
-      try {
-        const context = await isolate.createContext();
-        await attachCommonHostBridges(context.global, {
-          user,
-          db,
-          script,
-          nodes: [],
-          groups: [],
-          overridesById: {},
-          overridePipelinesById: {},
-          audit,
-          timeoutMs,
-          fetcherFn,
-        });
-        await context.eval(SANDBOX_BOOTSTRAP_CODE);
+      const inputJson = JSON.stringify({
+        userId: user.id,
+        content: rawContent,
+        inputPayload: currentPayload,
+        platform: source.format || '',
+        response: source.fetchResponse ?? null,
+        subscription: {
+          id: source.id || '',
+          name: source.name || '',
+          mode: source.mode || 'manual_input',
+          format: source.format || '',
+          labels: source.labels || {},
+          lastFetchedAt: source.lastFetchedAt ?? null,
+          contentUpdatedAt: source.contentUpdatedAt ?? null,
+        },
+        request: {
+          query: request?.query || {},
+          headers: request?.headers || {},
+        },
+      });
 
-        const inputJson = JSON.stringify({
-          userId: user.id,
-          content: rawContent,
-          inputPayload: currentPayload,
-          platform: source.format || '',
-          response: source.fetchResponse ?? null,
-          subscription: {
-            id: source.id || '',
-            name: source.name || '',
-            mode: source.mode || 'manual_input',
-            format: source.format || '',
-            labels: source.labels || {},
-            lastFetchedAt: source.lastFetchedAt ?? null,
-            contentUpdatedAt: source.contentUpdatedAt ?? null,
-          },
-          request: {
-            query: request?.query || {},
-            headers: request?.headers || {},
-          },
-        });
+      const rawOut = await runInIsolate({
+        memoryLimitMb,
+        timeoutMs,
+        label: `Subscribe script "${script.name}"`,
+        setup: (context) =>
+          attachCommonHostBridges(context.global, {
+            user,
+            db,
+            script,
+            nodes: [],
+            groups: [],
+            overridesById: {},
+            overridePipelinesById: {},
+            audit,
+            timeoutMs,
+            fetcherFn,
+          }),
+        run: (context, ms) =>
+          context.evalClosure('return globalThis.__runSubscribeScript($0, $1);', [script.code, inputJson], {
+            arguments: { copy: true },
+            result: { promise: true, copy: true },
+            timeout: ms,
+          }),
+      });
 
-        let wallTimer;
-        const timeoutPromise = new Promise((_, reject) => {
-          wallTimer = setTimeout(() => {
-            try {
-              isolate.dispose();
-            } catch {
-              // ignore
-            }
-            reject(new Error(`Subscribe script "${script.name}" timed out after ${timeoutMs}ms`));
-          }, timeoutMs);
-        });
-
-        let rawOut;
-        try {
-          rawOut = await Promise.race([
-            context.evalClosure('return globalThis.__runSubscribeScript($0, $1);', [script.code, inputJson], {
-              arguments: { copy: true },
-              result: { promise: true, copy: true },
-              timeout: timeoutMs,
-            }),
-            timeoutPromise,
-          ]);
-        } finally {
-          clearTimeout(wallTimer);
-        }
-
-        const parsedOut = JSON.parse(rawOut);
-        if (parsedOut.kind === 'string') {
-          currentPayload = parsedOut.text;
-        } else if (parsedOut.kind === 'nodes') {
-          outputNodes = parsedOut.nodes || [];
-          currentPayload = outputNodes;
-        } else if (parsedOut.kind === 'undefined') {
-          // Keep currentPayload unchanged
-        }
-      } finally {
-        try {
-          if (!isolate.isDisposed) isolate.dispose();
-        } catch {
-          // ignore
-        }
+      const parsedOut = JSON.parse(rawOut);
+      if (parsedOut.kind === 'string') {
+        currentPayload = parsedOut.text;
+      } else if (parsedOut.kind === 'nodes') {
+        outputNodes = parsedOut.nodes || [];
+        currentPayload = outputNodes;
+      } else if (parsedOut.kind === 'undefined') {
+        // Keep currentPayload unchanged
       }
     }
 
     if (typeof currentPayload === 'string') {
-      const parsed = parseImportText(currentPayload, { format: source.format || 'auto' });
-      const withMeta = (parsed.nodes || []).map((n) => toInternalNode(n));
-      const norm = normalizeSubscriptionOutputNodes(withMeta, source);
-      normalized = {
-        nodes: norm.nodes,
-        warnings: [...(parsed.warnings || []), ...norm.warnings],
-      };
+      normalized = parseAndNormalizeSubscriptionText(currentPayload, source);
     } else {
       normalized = normalizeSubscriptionOutputNodes(outputNodes, source);
     }
@@ -1628,48 +1638,43 @@ export async function previewNodeScript({
   const timeoutMs = options.timeoutMs || 10000;
   const fetcherFn = options.fetchImpl || safeFetchText;
   const audit = { enabled: true, permissions: [], accessedUrls: [], logs: [], executedScripts: [] };
+  const inputJson = JSON.stringify({
+    userId: user.id,
+    node: toInternalNode(node),
+    targetPlatform,
+    version,
+  });
 
-  const isolate = new ivm.Isolate({ memoryLimit: memoryLimitMb });
-  try {
-    const context = await isolate.createContext();
-    await attachCommonHostBridges(context.global, {
-      user,
-      db,
-      script: { id: 'preview:node', name: 'preview:node', ownerId: user.isOwner ? null : user.id },
-      nodes: [],
-      groups: [],
-      overridesById: {},
-      overridePipelinesById: {},
-      audit,
-      timeoutMs,
-      fetcherFn,
-    });
-    await context.eval(SANDBOX_BOOTSTRAP_CODE);
-
-    const inputJson = JSON.stringify({
-      userId: user.id,
-      node: toInternalNode(node),
-      targetPlatform,
-      version,
-    });
-    const rawOut = await context.evalClosure(
-      'return globalThis.__runSingleNodeScriptPreview($0, $1);',
-      [String(code || ''), inputJson],
-      {
-        arguments: { copy: true },
-        result: { promise: true, copy: true },
-        timeout: timeoutMs,
-      },
-    );
-    const parsed = JSON.parse(rawOut);
-    return { ...parsed, logs: audit.logs };
-  } finally {
-    try {
-      if (!isolate.isDisposed) isolate.dispose();
-    } catch {
-      // ignore
-    }
-  }
+  const rawOut = await runInIsolate({
+    memoryLimitMb,
+    timeoutMs,
+    label: 'Node script preview',
+    setup: (context) =>
+      attachCommonHostBridges(context.global, {
+        user,
+        db,
+        script: { id: 'preview:node', name: 'preview:node', ownerId: isOwnerUser(user) ? null : user.id },
+        nodes: [],
+        groups: [],
+        overridesById: {},
+        overridePipelinesById: {},
+        audit,
+        timeoutMs,
+        fetcherFn,
+      }),
+    run: (context, ms) =>
+      context.evalClosure(
+        'return globalThis.__runSingleNodeScriptPreview($0, $1);',
+        [String(code || ''), inputJson],
+        {
+          arguments: { copy: true },
+          result: { promise: true, copy: true },
+          timeout: ms,
+        },
+      ),
+  });
+  const parsed = JSON.parse(rawOut);
+  return { ...parsed, logs: audit.logs };
 }
 
 /**
@@ -1706,49 +1711,44 @@ export async function previewOverrideScript({
   const timeoutMs = options.timeoutMs || 10000;
   const fetcherFn = options.fetchImpl || safeFetchText;
   const audit = { enabled: true, permissions: [], accessedUrls: [], logs: [], executedScripts: [] };
+  const inputJson = JSON.stringify({
+    userId: user.id,
+    baseNode,
+    rawNode: toInternalNode(node),
+    targetPlatform,
+    version: producer.version,
+  });
 
-  const isolate = new ivm.Isolate({ memoryLimit: memoryLimitMb });
-  try {
-    const context = await isolate.createContext();
-    await attachCommonHostBridges(context.global, {
-      user,
-      db,
-      script: { id: 'preview:override', name: 'preview:override', ownerId: user.isOwner ? null : user.id },
-      nodes: [],
-      groups,
-      overridesById: {},
-      overridePipelinesById: {},
-      audit,
-      timeoutMs,
-      fetcherFn,
-    });
-    await context.eval(SANDBOX_BOOTSTRAP_CODE);
-
-    const inputJson = JSON.stringify({
-      userId: user.id,
-      baseNode,
-      rawNode: toInternalNode(node),
-      targetPlatform,
-      version: producer.version,
-    });
-    const rawOut = await context.evalClosure(
-      'return globalThis.__runOverrideScriptPreview($0, $1);',
-      [String(code || ''), inputJson],
-      {
-        arguments: { copy: true },
-        result: { promise: true, copy: true },
-        timeout: timeoutMs,
-      },
-    );
-    const parsed = JSON.parse(rawOut);
-    return { ...parsed, version: producer.version, logs: audit.logs };
-  } finally {
-    try {
-      if (!isolate.isDisposed) isolate.dispose();
-    } catch {
-      // ignore
-    }
-  }
+  const rawOut = await runInIsolate({
+    memoryLimitMb,
+    timeoutMs,
+    label: 'Override script preview',
+    setup: (context) =>
+      attachCommonHostBridges(context.global, {
+        user,
+        db,
+        script: { id: 'preview:override', name: 'preview:override', ownerId: isOwnerUser(user) ? null : user.id },
+        nodes: [],
+        groups,
+        overridesById: {},
+        overridePipelinesById: {},
+        audit,
+        timeoutMs,
+        fetcherFn,
+      }),
+    run: (context, ms) =>
+      context.evalClosure(
+        'return globalThis.__runOverrideScriptPreview($0, $1);',
+        [String(code || ''), inputJson],
+        {
+          arguments: { copy: true },
+          result: { promise: true, copy: true },
+          timeout: ms,
+        },
+      ),
+  });
+  const parsed = JSON.parse(rawOut);
+  return { ...parsed, version: producer.version, logs: audit.logs };
 }
 
 async function runSingleScriptInSandbox({
@@ -1770,71 +1770,46 @@ async function runSingleScriptInSandbox({
   const memoryLimitMb = options.memoryLimitMb || 64;
   const timeoutMs = options.timeoutMs || 30000;
   const fetcherFn = options.fetchImpl || safeFetchText;
+  const inputPayload = JSON.stringify({
+    userId: user.id,
+    config: configValues,
+    request: {
+      query: request?.query || {},
+      headers: request?.headers || {},
+    },
+    prev,
+  });
 
-  const isolate = new ivm.Isolate({ memoryLimit: memoryLimitMb });
-  try {
-    const context = await isolate.createContext();
-    await attachCommonHostBridges(context.global, {
-      user,
-      db,
-      script,
-      nodes,
-      groups,
-      overridesById,
-      overridePipelinesById,
-      nodeScriptCodesByNodeId,
-      audit,
-      timeoutMs,
-      fetcherFn,
-    });
-    await context.eval(SANDBOX_BOOTSTRAP_CODE);
-
-    const inputPayload = JSON.stringify({
-      userId: user.id,
-      config: configValues,
-      request: {
-        query: request?.query || {},
-        headers: request?.headers || {},
-      },
-      prev,
-    });
-
-    let wallTimer;
-    const timeoutPromise = new Promise((_, reject) => {
-      wallTimer = setTimeout(() => {
-        try {
-          isolate.dispose();
-        } catch {
-          // ignore
-        }
-        reject(new Error(`Script "${script.name}" timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-    });
-
-    try {
-      const rawOut = await Promise.race([
-        context.evalClosure(
-          'return globalThis.__runSubScriptModule($0, $1, $2);',
-          [wrappedCode, 'produce', inputPayload],
-          {
-            arguments: { copy: true },
-            result: { promise: true, copy: true },
-            timeout: timeoutMs,
-          },
-        ),
-        timeoutPromise,
-      ]);
-      return JSON.parse(rawOut);
-    } finally {
-      clearTimeout(wallTimer);
-    }
-  } finally {
-    try {
-      if (!isolate.isDisposed) isolate.dispose();
-    } catch {
-      // ignore
-    }
-  }
+  const rawOut = await runInIsolate({
+    memoryLimitMb,
+    timeoutMs,
+    label: `Script "${script.name}"`,
+    setup: (context) =>
+      attachCommonHostBridges(context.global, {
+        user,
+        db,
+        script,
+        nodes,
+        groups,
+        overridesById,
+        overridePipelinesById,
+        nodeScriptCodesByNodeId,
+        audit,
+        timeoutMs,
+        fetcherFn,
+      }),
+    run: (context, ms) =>
+      context.evalClosure(
+        'return globalThis.__runSubScriptModule($0, $1, $2);',
+        [wrappedCode, 'produce', inputPayload],
+        {
+          arguments: { copy: true },
+          result: { promise: true, copy: true },
+          timeout: ms,
+        },
+      ),
+  });
+  return JSON.parse(rawOut);
 }
 
 export async function executeScriptPipeline({
@@ -1863,21 +1838,34 @@ export async function executeScriptPipeline({
   const rawOverridesById = db.listAccessibleOverridesMap(user);
   const overridePipelinesById = db.listAccessibleOverridePipelinesMap(user);
 
-  // 0. Resolve accessible upstream Subscription Sources on-demand (with per-source cache control)
+  // 0. Resolve accessible upstream Subscription Sources on-demand (with per-source cache control & error isolation)
   const subNodesBySourceId = new Map();
   const allSubNodes = [];
   for (const src of accessibleSources) {
     if (!src.hasContent) continue;
-    const { nodes: resolvedSubNodes } = await executeSubscriptionSource({
-      source: src,
-      user,
-      db,
-      request,
-      audit,
-      options,
-    });
-    subNodesBySourceId.set(src.id, resolvedSubNodes);
-    allSubNodes.push(...resolvedSubNodes);
+    try {
+      const { nodes: resolvedSubNodes } = await executeSubscriptionSource({
+        source: src,
+        user,
+        db,
+        request,
+        audit,
+        options,
+      });
+      subNodesBySourceId.set(src.id, resolvedSubNodes);
+      allSubNodes.push(...resolvedSubNodes);
+    } catch (err) {
+      subNodesBySourceId.set(src.id, []);
+      if (audit) {
+        audit.logs.push({
+          timestamp: Date.now(),
+          scriptId: src.id,
+          scriptName: src.name,
+          level: 'warn',
+          message: `Subscription source "${src.name}" failed: ${err?.message || err}`,
+        });
+      }
+    }
   }
 
   const nodes = [...manualNodes, ...allSubNodes];

@@ -12,6 +12,7 @@ import { resolveScriptSource } from '../sandbox/remoteScript.js';
 import {
   isOwnerUser,
   canModifyOwnedRow,
+  parseBoundedInt,
   resolveOwnerId,
   resolveOptionalLabels,
   resolveCacheKeyPair,
@@ -216,7 +217,7 @@ export function registerScriptRoutes(app, { db, auth, config }) {
         cleanCode,
         cleanUrl,
         cacheEnabled ? 1 : 0,
-        Math.max(10, Number(cacheTtl || 300)),
+        parseBoundedInt(cacheTtl, 300, 10),
         internalCacheKey,
         cacheKeyPublic,
         now,
@@ -267,7 +268,8 @@ export function registerScriptRoutes(app, { db, auth, config }) {
     const nextCode = code !== undefined ? String(code) : row.code;
     const nextUrl = remoteUrl !== undefined ? String(remoteUrl).trim() : row.remote_url;
     const nextCacheEnabled = cacheEnabled !== undefined ? (cacheEnabled ? 1 : 0) : row.cache_enabled;
-    const nextCacheTtl = cacheTtl !== undefined ? Math.max(10, Number(cacheTtl || 300)) : row.cache_ttl;
+    const nextCacheTtl =
+      cacheTtl !== undefined ? parseBoundedInt(cacheTtl, row.cache_ttl || 300, 10) : row.cache_ttl;
 
     const { cacheKey: nextCacheKey, cacheKeyPublic: nextCacheKeyPublic } = resolveCacheKeyPair(
       cacheKey,
@@ -352,7 +354,7 @@ export function registerScriptRoutes(app, { db, auth, config }) {
         {
           kind: 'request',
           user: request.user,
-          ownerId: request.user.isOwner ? null : request.user.id,
+          ownerId: isOwnerUser(request.user) ? null : request.user.id,
           namePrefix: 'draft-test',
         },
       );
@@ -361,11 +363,17 @@ export function registerScriptRoutes(app, { db, auth, config }) {
         { mode: 'pipeline', pipelineId },
         { kind: 'request', user: request.user },
       );
+      if (!pipeline) {
+        return reply.code(403).send({ error: 'Pipeline not found or not accessible' });
+      }
     } else if (scriptId) {
       pipeline = db.synthesizeExecutablePipeline(
         { mode: 'script', scriptId },
         { kind: 'request', user: request.user },
       );
+      if (!pipeline) {
+        return reply.code(403).send({ error: 'Script not found or not accessible' });
+      }
     }
 
     const scriptsToRun = pipeline
@@ -485,9 +493,24 @@ export function registerScriptRoutes(app, { db, auth, config }) {
     }
   });
 
-  app.post('/api/cache/refresh', { preHandler: auth.requireAuth }, async (request) => {
-    const { cacheKey = '' } = request.body || {};
-    const cleared = db.clearCache(String(cacheKey || '').trim());
+  app.post('/api/cache/refresh', { preHandler: auth.requireAuth }, async (request, reply) => {
+    const cleanKey = String(request.body?.cacheKey || '').trim();
+    if (!isOwnerUser(request.user)) {
+      if (!cleanKey) {
+        return reply.code(403).send({ error: 'Only administrators can clear the entire cache' });
+      }
+      const userPrefix = `${request.user.id}:`;
+      const ownScript = db.raw
+        .prepare(`SELECT id FROM scripts WHERE owner_id = ? AND cache_key = ? LIMIT 1`)
+        .get(request.user.id, cleanKey);
+      const ownOverride = db.raw
+        .prepare(`SELECT id FROM overrides WHERE owner_id = ? AND cache_key = ? LIMIT 1`)
+        .get(request.user.id, cleanKey);
+      if (!cleanKey.startsWith(userPrefix) && !ownScript && !ownOverride) {
+        return reply.code(403).send({ error: 'Not allowed to clear this cache key' });
+      }
+    }
+    const cleared = db.clearCache(cleanKey);
     return { ok: true, cleared };
   });
 }

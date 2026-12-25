@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import yaml from 'js-yaml';
 import {
   TARGET_PLATFORMS,
+  compareVersions,
   getTargetPlatform,
   getPlatformVersions,
   classifyPlatformVersionChannel,
@@ -11,6 +12,7 @@ import {
 import { safeFetchText } from '../sandbox/ssrf.js';
 import {
   canModifyOwnedRow,
+  parseBoundedInt,
   resolveOwnerId,
   resolveOptionalLabels,
   resolveCacheKeyPair,
@@ -125,13 +127,13 @@ export function registerOverrideRoutes(app, { db, auth }) {
               else if (cls === 'testing') liveTesting.push(ver);
             }
             if (liveStable.length > 0 || liveTesting.length > 0) {
+              const sortDesc = (arr) =>
+                Array.from(new Set(arr)).sort((a, b) => compareVersions(b, a));
               mergedChannels = {
-                stable: Array.from(new Set([...liveStable, ...fallbackChannels.stable])),
+                stable: sortDesc([...liveStable, ...fallbackChannels.stable]),
                 ...(platform.supportedChannels.includes('testing')
                   ? {
-                      testing: Array.from(
-                        new Set([...liveTesting, ...(fallbackChannels.testing || [])]),
-                      ),
+                      testing: sortDesc([...liveTesting, ...(fallbackChannels.testing || [])]),
                     }
                   : {}),
               };
@@ -274,7 +276,7 @@ export function registerOverrideRoutes(app, { db, auth }) {
         sourceType,
         cleanUrl,
         cacheEnabled ? 1 : 0,
-        Math.max(10, Number(cacheTtl || 300)),
+        parseBoundedInt(cacheTtl, 300, 10),
         internalCacheKey,
         cacheKeyPublic,
         JSON.stringify(cleanLabels),
@@ -317,7 +319,8 @@ export function registerOverrideRoutes(app, { db, auth }) {
     const nextSourceType = sourceType || row.source_type || 'inline';
     const nextUrl = remoteUrl !== undefined ? String(remoteUrl).trim() : row.remote_url || '';
     const nextCacheEnabled = cacheEnabled !== undefined ? (cacheEnabled ? 1 : 0) : row.cache_enabled;
-    const nextCacheTtl = cacheTtl !== undefined ? Math.max(10, Number(cacheTtl || 300)) : row.cache_ttl;
+    const nextCacheTtl =
+      cacheTtl !== undefined ? parseBoundedInt(cacheTtl, row.cache_ttl || 300, 10) : row.cache_ttl;
     const labelRes = resolveOptionalLabels(labels, row.labels_json);
     if (!labelRes.valid) return reply.code(400).send({ error: labelRes.error });
     const nextLabels = labelRes.labelsJson;

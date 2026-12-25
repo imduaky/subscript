@@ -184,7 +184,10 @@ export function applyMihomoTransport(out, transport, opts = {}) {
         : [transport.path || '/'],
     };
     if (transport.method) httpOpts.method = transport.method;
-    const headers = { ...(transport.headers || {}) };
+    const headers = {};
+    for (const [k, v] of Object.entries(transport.headers || {})) {
+      headers[k] = Array.isArray(v) ? v : [String(v)];
+    }
     if (transport.host && !getHeaderCaseInsensitive(headers, 'host')) {
       headers.Host = [transport.host];
     }

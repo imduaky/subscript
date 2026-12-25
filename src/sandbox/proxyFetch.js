@@ -16,7 +16,13 @@ import tls from 'node:tls';
 import http from 'node:http';
 import https from 'node:https';
 import zlib from 'node:zlib';
-import { assertSafePublicUrl, isPrivateOrReservedIp } from './ssrf.js';
+import {
+  assertSafePublicUrl,
+  assertSafeTargetHostname,
+  formatByteLimit,
+  prepareRedirectHop,
+  readFetchBodyWithLimit,
+} from './ssrf.js';
 
 const SUPPORTED_PROXY_PROTOCOLS = new Set([
   'http:',
@@ -40,7 +46,7 @@ export async function validateProxyUrl(rawProxyUrl, { allowPrivateProxy = false,
   try {
     parsed = new URL(cleaned);
   } catch {
-    throw new Error(`Invalid proxy URL: ${cleaned}`);
+    throw new Error('Invalid proxy URL format');
   }
 
   if (!SUPPORTED_PROXY_PROTOCOLS.has(parsed.protocol)) {
@@ -71,17 +77,70 @@ export async function validateProxyUrl(rawProxyUrl, { allowPrivateProxy = false,
     protocol: parsed.protocol,
     host,
     port,
-    path: parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '',
     username: parsed.username ? decodeURIComponent(parsed.username) : '',
     password: parsed.password ? decodeURIComponent(parsed.password) : '',
-    raw: cleaned,
   };
 }
 
 /**
+ * Encode an IPv6 literal (including compressed `::` and IPv4-mapped tails) into a 16-byte buffer
+ * for SOCKS5 ATYP 0x04 requests.
+ */
+function ipv6ToBuffer(ip) {
+  let clean = String(ip || '').replace(/^\[|\]$/g, '').split('%')[0];
+  // Handle IPv4-embedded suffix (e.g. ::ffff:192.0.2.1)
+  const lastColon = clean.lastIndexOf(':');
+  if (lastColon !== -1 && clean.slice(lastColon + 1).includes('.')) {
+    const v4Parts = clean.slice(lastColon + 1).split('.').map(Number);
+    if (v4Parts.length === 4 && v4Parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
+      const hi = ((v4Parts[0] << 8) | v4Parts[1]).toString(16);
+      const lo = ((v4Parts[2] << 8) | v4Parts[3]).toString(16);
+      clean = `${clean.slice(0, lastColon)}:${hi}:${lo}`;
+    }
+  }
+  const halves = clean.split('::');
+  const left = halves[0] ? halves[0].split(':').filter(Boolean) : [];
+  const right = halves.length > 1 && halves[1] ? halves[1].split(':').filter(Boolean) : [];
+  const fillCount = Math.max(0, 8 - left.length - right.length);
+  const groups = [...left, ...Array(fillCount).fill('0'), ...right];
+  if (groups.length !== 8) {
+    throw new Error(`Invalid IPv6 address: ${ip}`);
+  }
+  const buf = Buffer.alloc(16);
+  for (let i = 0; i < 8; i += 1) {
+    buf.writeUInt16BE(parseInt(groups[i], 16) || 0, i * 2);
+  }
+  return buf;
+}
+
+function buildBasicProxyAuthHeader(proxy) {
+  if (!proxy?.username && !proxy?.password) return '';
+  const token = Buffer.from(`${proxy.username || ''}:${proxy.password || ''}`, 'utf8').toString('base64');
+  return `Basic ${token}`;
+}
+
+const SOCKS5_ERROR_REASONS = {
+  0x01: 'general proxy server failure',
+  0x02: 'connection not allowed by proxy ruleset',
+  0x03: 'network unreachable',
+  0x04: 'host unreachable',
+  0x05: 'connection refused by destination',
+  0x06: 'TTL expired',
+  0x07: 'command not supported by proxy',
+  0x08: 'address type not supported by proxy',
+};
+
+const SOCKS4_ERROR_REASONS = {
+  0x5b: 'request rejected or failed',
+  0x5c: 'client identd unreachable',
+  0x5d: 'client user ID mismatch',
+};
+
+/**
  * Validate a subscription target URL.
- * When fetching through a proxy, DNS resolution is delegated to the proxy (e.g. socks5h / HTTP CONNECT),
- * so we still strictly reject non-HTTP(S) schemes, local hostnames, and literal private/reserved IPs.
+ * When fetching through a proxy, external hostname DNS resolution is delegated to the proxy
+ * (e.g. socks5h / HTTP CONNECT), while strictly blocking non-HTTP(S) schemes, local hostnames,
+ * and literal private/reserved IPs.
  */
 async function validateTargetUrl(rawUrl, { usingProxy = false, allowPrivateTarget = false, resolveDns } = {}) {
   let parsed;
@@ -100,19 +159,7 @@ async function validateTargetUrl(rawUrl, { usingProxy = false, allowPrivateTarge
     return assertSafePublicUrl(rawUrl, { resolveDns });
   }
 
-  const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (
-    !hostname ||
-    hostname === 'localhost' ||
-    hostname.endsWith('.localhost') ||
-    hostname.endsWith('.local') ||
-    hostname.endsWith('.internal')
-  ) {
-    throw new Error(`Blocked access to local/internal host: ${hostname}`);
-  }
-  if (net.isIP(hostname) && isPrivateOrReservedIp(hostname)) {
-    throw new Error(`Blocked request to private or reserved IP: ${hostname}`);
-  }
+  assertSafeTargetHostname(parsed.hostname);
   return parsed;
 }
 
@@ -282,6 +329,8 @@ async function openSocks5Tunnel(proxy, targetHost, targetPort, deadlineMs) {
     let addrPart;
     if (net.isIPv4(targetHost)) {
       addrPart = Buffer.from([0x01, ...targetHost.split('.').map(Number)]);
+    } else if (net.isIPv6(targetHost)) {
+      addrPart = Buffer.concat([Buffer.from([0x04]), ipv6ToBuffer(targetHost)]);
     } else {
       const hostBuf = Buffer.from(targetHost, 'utf8');
       if (hostBuf.length > 255) throw new Error('Target hostname exceeds 255 bytes for SOCKS5');
@@ -293,10 +342,11 @@ async function openSocks5Tunnel(proxy, targetHost, targetPort, deadlineMs) {
 
     const head = await reader.readExact(4);
     if (head[0] !== 0x05) {
-      throw new Error(`Invalid SOCKS5 reply version: ${head[0]}`);
+      throw new Error('Unexpected SOCKS5 proxy response');
     }
     if (head[1] !== 0x00) {
-      throw new Error(`SOCKS5 CONNECT failed with reply code 0x${head[1].toString(16)}`);
+      const reason = SOCKS5_ERROR_REASONS[head[1]] || `error code ${head[1]}`;
+      throw new Error(`SOCKS5 proxy connection failed: ${reason}`);
     }
 
     const atyp = head[3];
@@ -351,7 +401,8 @@ async function openSocks4Tunnel(proxy, targetHost, targetPort, deadlineMs) {
     await writeAll(socket, reqBuf);
     const resp = await reader.readExact(8);
     if (resp[1] !== 0x5a) {
-      throw new Error(`SOCKS4 CONNECT failed with status 0x${resp[1].toString(16)}`);
+      const reason = SOCKS4_ERROR_REASONS[resp[1]] || `status ${resp[1]}`;
+      throw new Error(`SOCKS4 proxy connection failed: ${reason}`);
     }
 
     reader.detach();
@@ -371,9 +422,9 @@ async function openHttpConnectTunnel(proxy, targetHost, targetPort, deadlineMs) 
   try {
     const authority = net.isIPv6(targetHost) ? `[${targetHost}]:${targetPort}` : `${targetHost}:${targetPort}`;
     const lines = [`CONNECT ${authority} HTTP/1.1`, `Host: ${authority}`, 'Proxy-Connection: Keep-Alive'];
-    if (proxy.username || proxy.password) {
-      const token = Buffer.from(`${proxy.username}:${proxy.password}`, 'utf8').toString('base64');
-      lines.push(`Proxy-Authorization: Basic ${token}`);
+    const authHeader = buildBasicProxyAuthHeader(proxy);
+    if (authHeader) {
+      lines.push(`Proxy-Authorization: ${authHeader}`);
     }
     lines.push('', '');
     await writeAll(socket, lines.join('\r\n'));
@@ -416,12 +467,20 @@ function upgradeToTls(rawSocket, targetHost, timeoutMs) {
   });
 }
 
-function decompressBody(buf, encoding) {
+function decompressBody(buf, encoding, maxBytes) {
   const enc = String(encoding || '').trim().toLowerCase();
   if (!enc || enc === 'identity') return buf;
-  if (enc === 'gzip' || enc === 'x-gzip') return zlib.gunzipSync(buf);
-  if (enc === 'deflate') return zlib.inflateSync(buf);
-  if (enc === 'br') return zlib.brotliDecompressSync(buf);
+  const opts = { maxOutputLength: maxBytes };
+  try {
+    if (enc === 'gzip' || enc === 'x-gzip') return zlib.gunzipSync(buf, opts);
+    if (enc === 'deflate') return zlib.inflateSync(buf, opts);
+    if (enc === 'br') return zlib.brotliDecompressSync(buf, opts);
+  } catch (err) {
+    if (err?.code === 'ERR_BUFFER_TOO_LARGE' || /maxOutputLength/i.test(String(err?.message || ''))) {
+      throw new Error(`Decompressed response body exceeds the ${formatByteLimit(maxBytes)} limit`);
+    }
+    throw err;
+  }
   return buf;
 }
 
@@ -455,21 +514,23 @@ async function performSingleHopOverProxy(targetUrl, proxy, { method, headers, bo
   // HTTP proxy forwarding plain HTTP requests (no CONNECT tunnel needed)
   if ((proxy.protocol === 'http:' || proxy.protocol === 'https:') && !isHttpsTarget) {
     const proxyHeaders = { ...reqHeaders, host: targetUrl.host };
-    if (proxy.username || proxy.password) {
-      const token = Buffer.from(`${proxy.username}:${proxy.password}`, 'utf8').toString('base64');
-      proxyHeaders['proxy-authorization'] = `Basic ${token}`;
+    const authHeader = buildBasicProxyAuthHeader(proxy);
+    if (authHeader) {
+      proxyHeaders['proxy-authorization'] = authHeader;
     }
     const mod = proxy.protocol === 'https:' ? https : http;
+    const reqOptions = {
+      host: proxy.host,
+      port: proxy.port,
+      method,
+      path: targetUrl.toString(),
+      headers: proxyHeaders,
+      timeout: timeoutMs,
+      ...(proxy.protocol === 'https:' && !net.isIP(proxy.host) ? { servername: proxy.host } : {}),
+    };
     return new Promise((resolve, reject) => {
       const req = mod.request(
-        {
-          host: proxy.host,
-          port: proxy.port,
-          method,
-          path: targetUrl.toString(),
-          headers: proxyHeaders,
-          timeout: timeoutMs,
-        },
+        reqOptions,
         (res) => collectNodeHttpResponse(res, maxBytes, resolve, reject),
       );
       req.on('timeout', () => {
@@ -536,7 +597,7 @@ function collectNodeHttpResponse(res, maxBytes, resolve, reject) {
   res.on('data', (chunk) => {
     total += chunk.length;
     if (total > maxBytes) {
-      res.destroy(new Error(`Response body exceeds limit (${maxBytes} bytes)`));
+      res.destroy(new Error(`Response body exceeds the ${formatByteLimit(maxBytes)} limit`));
       return;
     }
     chunks.push(chunk);
@@ -546,9 +607,9 @@ function collectNodeHttpResponse(res, maxBytes, resolve, reject) {
     try {
       const rawBuf = Buffer.concat(chunks);
       const headers = normalizeResponseHeaders(res.headers);
-      const finalBuf = decompressBody(rawBuf, headers['content-encoding']);
+      const finalBuf = decompressBody(rawBuf, headers['content-encoding'], maxBytes);
       if (finalBuf.byteLength > maxBytes) {
-        return reject(new Error(`Decompressed response body exceeds limit (${maxBytes} bytes)`));
+        return reject(new Error(`Decompressed response body exceeds the ${formatByteLimit(maxBytes)} limit`));
       }
       resolve({
         status: Number(res.statusCode || 0),
@@ -586,9 +647,10 @@ export async function fetchSubscriptionText(rawUrl, options = {}) {
   const maxRedirects = options.maxRedirects ?? 5;
   const maxBytes = options.maxBytes ?? 5 * 1024 * 1024; // 5 MiB cap for large subscriptions
   const timeoutMs = Math.min(Number(options.timeoutMs || 20000), 60000);
-  const method = (options.method || 'GET').toUpperCase();
+  let method = (options.method || 'GET').toUpperCase();
+  let body = options.body;
 
-  const headers = {};
+  let headers = {};
   for (const [k, v] of Object.entries(options.headers || {})) {
     if (v !== undefined && v !== null && String(k).trim()) {
       headers[String(k).toLowerCase()] = String(v);
@@ -616,44 +678,66 @@ export async function fetchSubscriptionText(rawUrl, options = {}) {
       hopRes = await performSingleHopOverProxy(parsedTarget, proxy, {
         method,
         headers,
-        body: options.body,
+        body,
         timeoutMs,
         maxBytes,
       });
     } else {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
-      let res;
       try {
-        res = await fetch(currentUrl, {
+        const res = await fetch(currentUrl, {
           method,
           headers,
-          body: method === 'GET' || method === 'HEAD' ? undefined : options.body,
+          body: method === 'GET' || method === 'HEAD' ? undefined : body,
           redirect: 'manual',
           signal: controller.signal,
         });
+        const respHeaders = normalizeResponseHeaders(res.headers);
+        if (res.status >= 300 && res.status < 400 && respHeaders.location) {
+          try {
+            await res.body?.cancel();
+          } catch {
+            // ignore
+          }
+          hopRes = {
+            status: res.status,
+            statusText: res.statusText || '',
+            ok: res.ok,
+            headers: respHeaders,
+            text: '',
+          };
+        } else {
+          const text = await readFetchBodyWithLimit(res, maxBytes, controller);
+          hopRes = {
+            status: res.status,
+            statusText: res.statusText || '',
+            ok: res.ok,
+            headers: respHeaders,
+            text,
+          };
+        }
       } finally {
         clearTimeout(timer);
       }
-
-      const arrayBuf = await res.arrayBuffer();
-      if (arrayBuf.byteLength > maxBytes) {
-        throw new Error(`Response body exceeds limit (${maxBytes} bytes)`);
-      }
-      hopRes = {
-        status: res.status,
-        statusText: res.statusText || '',
-        ok: res.ok,
-        headers: normalizeResponseHeaders(res.headers),
-        text: Buffer.from(arrayBuf).toString('utf8'),
-      };
     }
 
     if (hopRes.status >= 300 && hopRes.status < 400 && hopRes.headers.location) {
       if (hop === maxRedirects) {
         throw new Error('Too many HTTP redirects');
       }
-      currentUrl = new URL(hopRes.headers.location, currentUrl).toString();
+      const redirected = prepareRedirectHop(
+        hopRes.status,
+        method,
+        headers,
+        body,
+        currentUrl,
+        hopRes.headers.location,
+      );
+      currentUrl = redirected.nextUrl;
+      method = redirected.nextMethod;
+      headers = redirected.nextHeaders;
+      body = redirected.nextBody;
       continue;
     }
 

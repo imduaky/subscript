@@ -84,7 +84,7 @@ export async function createApp(configOverrides = {}) {
   }
 
   app.addHook('onClose', async () => {
-    scheduler.stop();
+    await scheduler.stop();
     db.close();
   });
 

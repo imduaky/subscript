@@ -36,6 +36,19 @@ export default function CodeEditor({
     return base;
   }, [language, ideKind, readOnly, i18n.language]);
 
+  const basicSetup = useMemo(
+    () => ({
+      lineNumbers: true,
+      foldGutter: true,
+      highlightActiveLine: !readOnly,
+      autocompletion: !readOnly,
+      closeBrackets: !readOnly,
+      bracketMatching: true,
+      indentOnInput: true,
+    }),
+    [readOnly],
+  );
+
   return (
     <div className="subscript-code-editor">
       <CodeMirror
@@ -46,15 +59,7 @@ export default function CodeEditor({
         extensions={extensions}
         editable={!readOnly}
         onChange={(val) => onChange && onChange(val)}
-        basicSetup={{
-          lineNumbers: true,
-          foldGutter: true,
-          highlightActiveLine: !readOnly,
-          autocompletion: !readOnly,
-          closeBrackets: !readOnly,
-          bracketMatching: true,
-          indentOnInput: true,
-        }}
+        basicSetup={basicSetup}
       />
     </div>
   );

@@ -128,6 +128,7 @@ function toSingBox(node, ctx) {
   }
   if (c.reuse) out.reuse = true;
   if (c.network) out.network = c.network;
+  else if (c.udp === false) out.network = 'tcp';
   return out;
 }
 

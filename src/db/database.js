@@ -545,7 +545,30 @@ export function createDatabase(dbPath, encryption, options = {}) {
     };
   };
 
-  const hydrateSubscriptionSource = (row, { includeSecrets = false } = {}) => {
+  const checkIsOwner = (user) =>
+    Boolean(user?.isOwner || user?.role === 'owner' || isUserOwner(user?.id));
+
+  const sanitizeFetchResponse = (fr, includeSecrets) => {
+    if (!fr || typeof fr !== 'object') return null;
+    if (includeSecrets) return fr;
+    const safeHeaders = {};
+    const userinfo = fr.headers?.['subscription-userinfo'];
+    if (userinfo !== undefined) {
+      safeHeaders['subscription-userinfo'] = userinfo;
+    }
+    return {
+      status: fr.status,
+      statusText: fr.statusText || '',
+      ok: Boolean(fr.ok),
+      fetchedAt: fr.fetchedAt ?? null,
+      ...(Object.keys(safeHeaders).length > 0 ? { headers: safeHeaders } : {}),
+    };
+  };
+
+  const hydrateSubscriptionSource = (
+    row,
+    { includeSecrets = false, includeDiagnostics = includeSecrets } = {},
+  ) => {
     if (!row) return null;
     const payload = row.encrypted_payload ? encryption.decryptJson(row.encrypted_payload) : {};
     let rawBinding = {};
@@ -571,12 +594,12 @@ export function createDatabase(dbPath, encryption, options = {}) {
       contentHash: row.content_hash || '',
       lastFetchedAt: row.last_fetched_at ?? null,
       lastFetchStatus: row.last_fetch_status || 'idle',
-      lastFetchError: row.last_fetch_error || '',
+      lastFetchError: includeDiagnostics ? row.last_fetch_error || '' : '',
       contentUpdatedAt: row.content_updated_at ?? null,
       hasContent: rawContent.length > 0,
       contentLength: rawContent.length,
       hasProxy: Boolean(payload.proxyUrl),
-      fetchResponse: payload.fetchResponse ?? null,
+      fetchResponse: sanitizeFetchResponse(payload.fetchResponse, includeSecrets),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -592,15 +615,63 @@ export function createDatabase(dbPath, encryption, options = {}) {
     return base;
   };
 
+  const isSubscriptionSourceAccessible = (user, sourceId) => {
+    if (!user || !sourceId) return false;
+    const row = db
+      .prepare(`SELECT id, owner_id FROM subscription_sources WHERE id = ?`)
+      .get(sourceId);
+    if (!row) return false;
+    const isOwner = checkIsOwner(user);
+    if (isOwner) return row.owner_id === null || row.owner_id === user.id;
+    if (row.owner_id === user.id) return true;
+    if (row.owner_id !== null) return false;
+
+    const directGrant = db
+      .prepare(
+        `SELECT 1 FROM user_group_subscription_grants g
+         INNER JOIN user_group_members m ON m.user_group_id = g.user_group_id
+         WHERE m.user_id = ? AND g.subscription_source_id = ? LIMIT 1`,
+      )
+      .get(user.id, sourceId);
+    if (directGrant) return true;
+
+    const grantedGroupRows = db
+      .prepare(
+        `SELECT DISTINCT ng.subscription_ids_json FROM node_groups ng
+         INNER JOIN user_group_node_group_grants g ON g.node_group_id = ng.id
+         INNER JOIN user_group_members m ON m.user_group_id = g.user_group_id
+         WHERE m.user_id = ? AND ng.owner_id IS NULL`,
+      )
+      .all(user.id);
+    for (const gRow of grantedGroupRows) {
+      try {
+        const subIds = JSON.parse(gRow.subscription_ids_json || '[]');
+        if (Array.isArray(subIds) && subIds.includes(sourceId)) return true;
+      } catch {
+        // ignore
+      }
+    }
+    return false;
+  };
+
   const listAccessibleSubscriptionSources = (user, { includeSecrets = false } = {}) => {
-    const isOwner = Boolean(user?.isOwner || user?.role === 'owner' || isUserOwner(user?.id));
+    const isOwner = checkIsOwner(user);
+    const hydrateForUser = (row) => {
+      const canEdit = isOwner
+        ? row.owner_id === null || row.owner_id === user.id
+        : row.owner_id === user.id;
+      return hydrateSubscriptionSource(row, {
+        includeSecrets,
+        includeDiagnostics: includeSecrets || canEdit,
+      });
+    };
     if (isOwner) {
       return db
         .prepare(
           `SELECT * FROM subscription_sources WHERE owner_id IS NULL OR owner_id = ? ORDER BY created_at ASC`,
         )
         .all(user.id)
-        .map((r) => hydrateSubscriptionSource(r, { includeSecrets }));
+        .map(hydrateForUser);
     }
 
     const sourceMap = new Map();
@@ -608,7 +679,7 @@ export function createDatabase(dbPath, encryption, options = {}) {
       .prepare(`SELECT * FROM subscription_sources WHERE owner_id = ? ORDER BY created_at ASC`)
       .all(user.id);
     for (const row of privateRows) {
-      sourceMap.set(row.id, hydrateSubscriptionSource(row, { includeSecrets }));
+      sourceMap.set(row.id, hydrateForUser(row));
     }
 
     const grantedGlobalRows = db
@@ -621,7 +692,7 @@ export function createDatabase(dbPath, encryption, options = {}) {
       )
       .all(user.id);
     for (const row of grantedGlobalRows) {
-      sourceMap.set(row.id, hydrateSubscriptionSource(row, { includeSecrets }));
+      sourceMap.set(row.id, hydrateForUser(row));
     }
 
     // Also inherit global subscription sources referenced by granted global NodeGroups
@@ -646,7 +717,7 @@ export function createDatabase(dbPath, encryption, options = {}) {
       for (const sid of subIds) {
         if (!sourceMap.has(sid)) {
           const sRow = getGlobalSource.get(sid);
-          if (sRow) sourceMap.set(sRow.id, hydrateSubscriptionSource(sRow, { includeSecrets }));
+          if (sRow) sourceMap.set(sRow.id, hydrateForUser(sRow));
         }
       }
     }
@@ -655,7 +726,7 @@ export function createDatabase(dbPath, encryption, options = {}) {
   };
 
   const listAccessibleNodes = (user) => {
-    const isOwner = Boolean(user?.isOwner || user?.role === 'owner' || isUserOwner(user?.id));
+    const isOwner = checkIsOwner(user);
     if (isOwner) {
       return db
         .prepare(
@@ -732,7 +803,7 @@ export function createDatabase(dbPath, encryption, options = {}) {
   };
 
   const listAccessibleGroups = (user) => {
-    const isOwner = Boolean(user?.isOwner || user?.role === 'owner' || isUserOwner(user?.id));
+    const isOwner = checkIsOwner(user);
     const accessibleNodes = listAccessibleNodes(user);
     const rows = isOwner
       ? db
@@ -769,7 +840,7 @@ export function createDatabase(dbPath, encryption, options = {}) {
   };
 
   const listAccessiblePipelines = (user) => {
-    const isOwner = Boolean(user?.isOwner || user?.role === 'owner' || isUserOwner(user?.id));
+    const isOwner = checkIsOwner(user);
     const rows = isOwner
       ? db
           .prepare(
@@ -827,6 +898,19 @@ export function createDatabase(dbPath, encryption, options = {}) {
    * Single scripts and inline anonymous scripts are wrapped in an anonymous Pipeline so upper
    * execution layers ONLY deal with Pipeline APIs.
    */
+  const isScriptAccessible = (user, scriptRow) => {
+    if (!scriptRow || !user) return false;
+    if (checkIsOwner(user)) {
+      return scriptRow.owner_id === null || scriptRow.owner_id === user.id;
+    }
+    if (scriptRow.owner_id === user.id) return true;
+    if (scriptRow.owner_id !== null) return false;
+    const type = scriptRow.script_type || 'request';
+    if (type === 'node_group' || type === 'node' || type === 'subscribe') return true;
+    const pipelines = listAccessiblePipelines(user);
+    return pipelines.some((p) => (p.steps || []).some((st) => st.scriptId === scriptRow.id));
+  };
+
   const synthesizeExecutablePipeline = (
     binding,
     { kind, user, ownerId = null, namePrefix = 'anon' } = {},
@@ -844,6 +928,7 @@ export function createDatabase(dbPath, encryption, options = {}) {
       const row = db.prepare(`SELECT * FROM scripts WHERE id = ?`).get(norm.scriptId);
       if (!row) return null;
       if (kind && row.script_type !== kind) return null;
+      if (user && !isScriptAccessible(user, row)) return null;
       return {
         id: `anon:pipeline:script:${row.id}`,
         name: `anon:${namePrefix}:${row.name}`,
@@ -887,7 +972,7 @@ export function createDatabase(dbPath, encryption, options = {}) {
       .prepare(`SELECT encrypted_value FROM secrets WHERE owner_id = ? AND key_name = ?`)
       .get(user.id, keyName);
     if (userRow) return encryption.decryptString(userRow.encrypted_value);
-    if (user.role === 'owner' || user.isOwner || allowGlobal) {
+    if (checkIsOwner(user) || allowGlobal) {
       const globalRow = db
         .prepare(`SELECT encrypted_value FROM secrets WHERE owner_id IS NULL AND key_name = ?`)
         .get(keyName);
@@ -1034,6 +1119,8 @@ export function createDatabase(dbPath, encryption, options = {}) {
     hydratePipeline,
     hydrateGroup,
     hydrateSubscriptionSource,
+    isSubscriptionSourceAccessible,
+    isScriptAccessible,
     listAccessibleNodes,
     listAccessibleGroups,
     listAccessibleSubscriptionSources,

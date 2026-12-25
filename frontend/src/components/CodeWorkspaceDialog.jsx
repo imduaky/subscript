@@ -28,9 +28,9 @@ import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import yaml from 'js-yaml';
 import { useTranslation } from 'react-i18next';
-import { TARGET_PLATFORMS, detectSubscriptionFormat } from '@subscript/core';
+import { TARGET_PLATFORMS, detectSubscriptionFormat, getTargetPlatform } from '@subscript/core';
 import { useApp } from '../context/AppContext.jsx';
-import { copyTextWithToast } from '../utils/uiHelpers.js';
+import { copyTextWithToast, formatSubscriptionFormatLabel } from '../utils/uiHelpers.js';
 import AppDialog from './AppDialog.jsx';
 import DialogHeader from './DialogHeader.jsx';
 import CodeEditor from './CodeEditor.jsx';
@@ -38,26 +38,47 @@ import PlainHint from './PlainHint.jsx';
 import UserAgentBuilder from './UserAgentBuilder.jsx';
 import { buildConversionPreview } from './ConversionPreviewDialog.jsx';
 
+const LANG_BADGE_LABELS = {
+  javascript: 'JS',
+  json: 'JSON',
+  yaml: 'YAML',
+  text: 'TEXT',
+};
+
 function checkQuickSyntax(text, language) {
   const trimmed = String(text || '').trim();
-  if (!trimmed) return { ok: true, error: '' };
+  if (!trimmed || language === 'text') return { show: false, ok: true, error: '' };
   if (language === 'json') {
     try {
       JSON.parse(trimmed);
-      return { ok: true, error: '' };
+      return { show: true, ok: true, error: '' };
     } catch (err) {
-      return { ok: false, error: err.message };
+      return { show: true, ok: false, error: err.message };
     }
   }
   if (language === 'yaml') {
     try {
       yaml.load(trimmed);
-      return { ok: true, error: '' };
+      return { show: true, ok: true, error: '' };
     } catch (err) {
-      return { ok: false, error: err.message };
+      return { show: true, ok: false, error: err.message };
     }
   }
-  return { ok: true, error: '' };
+  if (language === 'javascript') {
+    try {
+      const normalized = trimmed
+        .replace(/^\s*export\s+default\s+async\s+function\b/gm, 'async function __sub_default__')
+        .replace(/^\s*export\s+default\s+function\b/gm, 'function __sub_default__')
+        .replace(/^\s*export\s+default\s+/gm, 'const __sub_default__ = ')
+        .replace(/^\s*export\s+(async\s+function|function|const|let|var|class)\b/gm, '$1');
+      // eslint-disable-next-line no-new-func
+      new Function(normalized);
+      return { show: true, ok: true, error: '' };
+    } catch (err) {
+      return { show: true, ok: false, error: err.message };
+    }
+  }
+  return { show: false, ok: true, error: '' };
 }
 
 /**
@@ -87,7 +108,7 @@ export default function CodeWorkspaceDialog({
   const { t } = useTranslation();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
-  const { request, notify } = useApp();
+  const { mode: appMode, request, notify } = useApp();
 
   const [draft, setDraft] = useState(value || '');
   const [activeFormat, setActiveFormat] = useState(language === 'javascript' ? 'js' : language);
@@ -106,16 +127,34 @@ export default function CodeWorkspaceDialog({
 
   const reqSeqRef = useRef(0);
   const fileInputRef = useRef(null);
+  const wasOpenRef = useRef(false);
 
+  const resolveDefaultTemplate = useCallback(
+    (fmt) => {
+      if (!defaultTemplate) return '';
+      if (typeof defaultTemplate === 'object') {
+        return defaultTemplate[fmt] || defaultTemplate.js || '';
+      }
+      return String(defaultTemplate);
+    },
+    [defaultTemplate],
+  );
+
+  // Only initialize draft & reset transient preview state when dialog opens (false -> true)
+  // so changing format/language inside the workspace never wipes unsaved user edits.
   useEffect(() => {
-    if (open) {
-      const initial = value && value.trim() ? value : defaultTemplate || '';
+    if (open && !wasOpenRef.current) {
+      const initialFmt = language === 'javascript' ? 'js' : language;
+      const initial = value && value.trim() ? value : resolveDefaultTemplate(initialFmt);
       setDraft(initial);
-      setActiveFormat(language === 'javascript' ? 'js' : language);
+      setActiveFormat(initialFmt);
       setMobileTab(0);
+      setSimUa('');
+      setPreviewNodes([]);
       setPreviewError('');
       setPreviewWarnings([]);
       setPreviewLogs([]);
+      setDurationMs(null);
       setExcludedNode(false);
       setOverridePreviewText('');
       if (mode === 'override' && previewContext?.targetPlatform) {
@@ -124,7 +163,8 @@ export default function CodeWorkspaceDialog({
         setPreviewTarget('internal');
       }
     }
-  }, [open, value, defaultTemplate, language, mode, previewContext?.targetPlatform]);
+    wasOpenRef.current = open;
+  }, [open, value, language, mode, previewContext?.targetPlatform, resolveDefaultTemplate]);
 
   const effectiveLang = useMemo(() => {
     if (mode === 'override') {
@@ -144,13 +184,17 @@ export default function CodeWorkspaceDialog({
 
   const hasPreviewPane = useMemo(() => {
     if (!previewContext) return false;
-    if (mode === 'content') return true;
-    if (mode === 'override') return Boolean(previewContext.node);
+    if (mode === 'content') return appMode === 'backend';
+    if (mode === 'override') {
+      if (!previewContext.node) return false;
+      // JS override live execution requires the backend sandbox; JSON/YAML works offline too
+      return activeFormat !== 'js' || appMode === 'backend';
+    }
     if (mode === 'script') {
-      return kind === 'subscribe' || kind === 'node' || kind === 'node_group';
+      return appMode === 'backend' && (kind === 'subscribe' || kind === 'node' || kind === 'node_group');
     }
     return false;
-  }, [previewContext, mode, kind]);
+  }, [previewContext, mode, kind, appMode, activeFormat]);
 
   const canRunPreview = useMemo(() => {
     if (!hasPreviewPane || !previewContext) return false;
@@ -162,6 +206,14 @@ export default function CodeWorkspaceDialog({
     return false;
   }, [hasPreviewPane, previewContext, mode, kind, draft]);
 
+  // Only `node` scripts depend on targetPlatform on the backend; other modes convert cached nodes client-side
+  const nodeScriptPlatform =
+    mode === 'script' && kind === 'node'
+      ? previewTarget === 'internal'
+        ? 'sing-box'
+        : previewTarget
+      : '';
+
   const runPreview = useCallback(
     async (textToRun, fmtForRun) => {
       if (!open || !canRunPreview) return;
@@ -169,19 +221,24 @@ export default function CodeWorkspaceDialog({
       setLoading(true);
       setPreviewError('');
       try {
-        if (mode === 'content') {
-          const detectedFmt =
-            previewContext.format || detectSubscriptionFormat(textToRun || '');
+        if (mode === 'content' || (mode === 'script' && kind === 'subscribe')) {
+          const isContentMode = mode === 'content';
+          const effectiveRaw = isContentMode ? textToRun : previewContext.rawContent || '';
+          const effectiveFormat = isContentMode
+            ? previewContext.format || detectSubscriptionFormat(effectiveRaw)
+            : previewContext.format || '';
           const res = await request('/api/sources/preview', {
             method: 'POST',
             body: {
               sourceId: previewContext.sourceId || '',
               name: previewContext.name || 'Preview',
               mode: previewContext.mode || 'manual_input',
-              format: detectedFmt,
-              rawContent: textToRun,
+              format: effectiveFormat,
+              rawContent: effectiveRaw,
               fetchResponse: previewContext.fetchResponse ?? null,
-              scriptBinding: previewContext.scriptBinding || { mode: 'none' },
+              scriptBinding: isContentMode
+                ? previewContext.scriptBinding || { mode: 'none' }
+                : { mode: 'anonymous', anonymousCode: textToRun },
               labels: previewContext.labels || {},
               userAgent: simUa,
               bypassCache: true,
@@ -195,10 +252,11 @@ export default function CodeWorkspaceDialog({
           setExcludedNode(false);
         } else if (mode === 'override') {
           const targetId = previewContext.targetPlatform || 'sing-box';
-          const outLang = targetId === 'mihomo' ? 'yaml' : 'json';
+          const outLang = getTargetPlatform(targetId)?.defaultFormat || 'json';
           setOverridePreviewLang(outLang);
 
           if (fmtForRun === 'js') {
+            if (appMode !== 'backend') return;
             const res = await request('/api/scripts/preview-inline', {
               method: 'POST',
               body: {
@@ -248,37 +306,14 @@ export default function CodeWorkspaceDialog({
             setDurationMs(0);
             setOverridePreviewText(built.text);
           }
-        } else if (kind === 'subscribe') {
-          const res = await request('/api/sources/preview', {
-            method: 'POST',
-            body: {
-              sourceId: previewContext.sourceId || '',
-              name: previewContext.name || 'Preview',
-              mode: previewContext.mode || 'manual_input',
-              format: previewContext.format || '',
-              rawContent: previewContext.rawContent || '',
-              fetchResponse: previewContext.fetchResponse ?? null,
-              labels: previewContext.labels || {},
-              scriptBinding: { mode: 'anonymous', anonymousCode: textToRun },
-              userAgent: simUa,
-              bypassCache: true,
-            },
-          });
-          if (seq !== reqSeqRef.current) return;
-          setPreviewNodes(res.nodes || []);
-          setPreviewWarnings(res.warnings || []);
-          setPreviewLogs(res.logs || []);
-          setDurationMs(res.durationMs ?? null);
-          setExcludedNode(false);
         } else if (kind === 'node') {
-          const platformForRun = previewTarget === 'internal' ? 'sing-box' : previewTarget;
           const res = await request('/api/scripts/preview-inline', {
             method: 'POST',
             body: {
               kind: 'node',
               code: textToRun,
               node: previewContext.node,
-              targetPlatform: platformForRun,
+              targetPlatform: nodeScriptPlatform || 'sing-box',
             },
           });
           if (seq !== reqSeqRef.current) return;
@@ -313,7 +348,7 @@ export default function CodeWorkspaceDialog({
         if (seq === reqSeqRef.current) setLoading(false);
       }
     },
-    [open, canRunPreview, mode, kind, previewContext, request, simUa, previewTarget, t],
+    [open, canRunPreview, mode, kind, previewContext, request, simUa, nodeScriptPlatform, appMode, t],
   );
 
   useEffect(() => {
@@ -398,7 +433,7 @@ export default function CodeWorkspaceDialog({
                 startIcon={<UploadFileIcon fontSize="small" />}
                 onClick={() => fileInputRef.current?.click()}
               >
-                {t('sources.uploadFile')}
+                {t('nodes.importFromFile')}
               </Button>
               <input ref={fileInputRef} type="file" hidden onChange={handleFileUpload} />
               <Button
@@ -410,7 +445,12 @@ export default function CodeWorkspaceDialog({
                   const detected = detectSubscriptionFormat(draft);
                   if (detected) {
                     onFormatChange?.(detected);
-                    notify(t('sources.formatDetected', { format: detected }), 'success');
+                    notify(
+                      t('sources.formatDetected', {
+                        format: formatSubscriptionFormatLabel(detected, t),
+                      }),
+                      'success',
+                    );
                   } else {
                     notify(t('sources.formatUndetected'), 'warning');
                   }
@@ -420,11 +460,11 @@ export default function CodeWorkspaceDialog({
               </Button>
             </>
           )}
-          {defaultTemplate && !readOnly && mode !== 'content' && (
+          {resolveDefaultTemplate(activeFormat) && !readOnly && mode !== 'content' && (
             <Button
               size="small"
               startIcon={<RestartAltIcon fontSize="small" />}
-              onClick={() => setDraft(defaultTemplate)}
+              onClick={() => setDraft(resolveDefaultTemplate(activeFormat))}
             >
               {t('scripts.resetTemplate')}
             </Button>
@@ -432,7 +472,7 @@ export default function CodeWorkspaceDialog({
         </Stack>
       </Stack>
 
-      <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+      <Box sx={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
         <CodeEditor
           value={draft}
           onChange={setDraft}
@@ -454,7 +494,12 @@ export default function CodeWorkspaceDialog({
         sx={{ px: 0.5 }}
       >
         <Stack direction="row" spacing={1} alignItems="center">
-          <Chip size="small" variant="outlined" label={effectiveLang.toUpperCase()} sx={{ height: 20, fontSize: 10.5 }} />
+          <Chip
+            size="small"
+            variant="outlined"
+            label={LANG_BADGE_LABELS[effectiveLang] || effectiveLang.toUpperCase()}
+            sx={{ height: 20, fontSize: 10.5 }}
+          />
           <Typography variant="caption" color="text.secondary">
             {t('scripts.editorStats', { lines: lineCount, chars: draft.length })}
           </Typography>
@@ -464,23 +509,31 @@ export default function CodeWorkspaceDialog({
             </Typography>
           )}
         </Stack>
-        <Stack direction="row" spacing={0.5} alignItems="center">
-          {syntaxStatus.ok ? (
-            <>
-              <CheckCircleOutlineIcon sx={{ fontSize: 14, color: 'success.main' }} />
-              <Typography variant="caption" color="success.main">
-                {t('scripts.syntaxOk')}
-              </Typography>
-            </>
-          ) : (
-            <>
-              <ErrorOutlineIcon sx={{ fontSize: 14, color: 'error.main' }} />
-              <Typography variant="caption" color="error.main" noWrap sx={{ maxWidth: 260 }} title={syntaxStatus.error}>
-                {syntaxStatus.error}
-              </Typography>
-            </>
-          )}
-        </Stack>
+        {syntaxStatus.show && (
+          <Stack direction="row" spacing={0.5} alignItems="center">
+            {syntaxStatus.ok ? (
+              <>
+                <CheckCircleOutlineIcon sx={{ fontSize: 14, color: 'success.main' }} />
+                <Typography variant="caption" color="success.main">
+                  {t('scripts.syntaxOk')}
+                </Typography>
+              </>
+            ) : (
+              <>
+                <ErrorOutlineIcon sx={{ fontSize: 14, color: 'error.main' }} />
+                <Typography
+                  variant="caption"
+                  color="error.main"
+                  noWrap
+                  sx={{ maxWidth: 260 }}
+                  title={syntaxStatus.error}
+                >
+                  {syntaxStatus.error}
+                </Typography>
+              </>
+            )}
+          </Stack>
+        )}
       </Stack>
     </Box>
   );
@@ -509,7 +562,7 @@ export default function CodeWorkspaceDialog({
             size="small"
             color="primary"
             variant="outlined"
-            label={`${previewContext?.targetPlatform || 'sing-box'} (${overridePreviewLang.toUpperCase()})`}
+            label={`${getTargetPlatform(previewContext?.targetPlatform || 'sing-box')?.label || previewContext?.targetPlatform || 'Sing-box'} (${overridePreviewLang.toUpperCase()})`}
           />
         )}
         <Stack direction="row" spacing={0.75} alignItems="center">
@@ -518,7 +571,7 @@ export default function CodeWorkspaceDialog({
               size="small"
               color={previewError ? 'error' : 'primary'}
               variant="outlined"
-              label={t('sources.nodeCount', { count: previewNodes.length })}
+              label={t('groups.memberCount', { count: previewNodes.length })}
             />
           )}
           {durationMs !== null && !loading && (
@@ -557,7 +610,7 @@ export default function CodeWorkspaceDialog({
       )}
       {excludedNode && <PlainHint severity="info">{t('scripts.nodeExcludedHint')}</PlainHint>}
 
-      <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+      <Box sx={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
         <CodeEditor
           value={formattedPreview.text || ''}
           language={formattedPreview.lang || 'json'}
@@ -666,9 +719,8 @@ export default function CodeWorkspaceDialog({
         )}
       </DialogContent>
 
-      <DialogActions>
-        <Button onClick={onClose}>{t('common.cancel')}</Button>
-        {!readOnly && (
+      {!readOnly && (
+        <DialogActions>
           <Button
             variant="contained"
             startIcon={<CheckIcon />}
@@ -679,8 +731,8 @@ export default function CodeWorkspaceDialog({
           >
             {t('scripts.applyCode')}
           </Button>
-        )}
-      </DialogActions>
+        </DialogActions>
+      )}
     </AppDialog>
   );
 }

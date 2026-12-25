@@ -34,6 +34,12 @@ export function resolveOptionalLabels(labels, fallbackJson = '{}') {
   return { valid: true, labelsJson: JSON.stringify(res.labels) };
 }
 
+export function parseBoundedInt(val, defaultVal, minVal) {
+  const num = Number(val);
+  const resolved = Number.isFinite(num) && num > 0 ? Math.floor(num) : defaultVal;
+  return Math.max(minVal, resolved);
+}
+
 /**
  * Build public/private cache key fields for remote scripts and overrides.
  */

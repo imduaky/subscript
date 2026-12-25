@@ -1,5 +1,5 @@
 import { extractUnknownFields } from '../common/merge.js';
-import { compareVersions } from '../common/ua.js';
+import { isNodeSupportedForTarget } from '../common/support.js';
 import { expandLogicalNodeMembers } from '../cycle.js';
 
 const spec = {
@@ -50,12 +50,10 @@ function parseMihomo(obj) {
 function toSingBox(node, ctx) {
   const c = node.config || {};
   const expanded = expandLogicalNodeMembers(node, ctx.nodesById, ctx.nodesByName, ctx.groupsById);
-  // Skip `block` outbound members on sing-box >= 1.13.0 where `block` outbound was removed
-  const dropBlock = !ctx?.version || compareVersions(ctx.version, '1.13.0') >= 0;
   const skippedNames = new Set();
   const outbounds = [];
   for (const m of expanded) {
-    if (dropBlock && !m._rawTag && m.type === 'block') {
+    if (!isNodeSupportedForTarget(m, 'sing-box', ctx?.version)) {
       skippedNames.add(m.name);
       continue;
     }
@@ -72,8 +70,13 @@ function toMihomo(node, ctx) {
   const expanded = expandLogicalNodeMembers(node, ctx.nodesById, ctx.nodesByName, ctx.groupsById);
   const proxies = [];
   const seen = new Set();
+  const skippedNames = new Set();
   let defaultTarget = c.default || '';
   for (const m of expanded) {
+    if (!isNodeSupportedForTarget(m, 'mihomo', ctx?.version)) {
+      skippedNames.add(m.name);
+      continue;
+    }
     // Mihomo has no `block` proxy node; map block members to built-in `REJECT`
     const mappedName = !m._rawTag && m.type === 'block' ? 'REJECT' : m.name;
     if (c.default && m.name === c.default) {
@@ -85,7 +88,7 @@ function toMihomo(node, ctx) {
     }
   }
   // Move configured `default` member to index 0 so Mihomo defaults to it
-  if (defaultTarget) {
+  if (defaultTarget && !skippedNames.has(defaultTarget)) {
     const idx = proxies.indexOf(defaultTarget);
     if (idx > 0) {
       proxies.splice(idx, 1);

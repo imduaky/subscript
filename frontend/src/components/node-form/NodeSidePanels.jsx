@@ -513,7 +513,7 @@ export function renderNodeSidePanel(
             >
               {TARGET_PLATFORMS.map((p) => (
                 <MenuItem key={p.id} value={p.id}>
-                  {p.label} ({p.id})
+                  {p.label}
                 </MenuItem>
               ))}
             </Select>

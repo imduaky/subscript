@@ -1,48 +1,7 @@
 import { extractUnknownFields } from '../common/merge.js';
 import { buildSingBoxTls, parseSingBoxTls, applyMihomoTls, parseMihomoTls, MIHOMO_TLS_KEYS } from '../common/tls.js';
 import { compareVersions } from '../common/ua.js';
-
-/**
- * Convert a Sing-box Go duration string (e.g. `"30s"`, `"1m"`) or numeric value into integer seconds.
- */
-function parseDurationToSeconds(val) {
-  if (val === undefined || val === null || val === '') return undefined;
-  if (typeof val === 'number') {
-    return Number.isFinite(val) && val > 0 ? Math.round(val) : undefined;
-  }
-  const s = String(val).trim();
-  if (!s) return undefined;
-  if (/^\d+(?:\.\d+)?$/.test(s)) {
-    const n = Number(s);
-    return n > 0 ? Math.round(n) : undefined;
-  }
-  const tokenRe = /(\d+(?:\.\d+)?)(ms|s|m|h)/gi;
-  let totalSec = 0;
-  let matched = false;
-  let lastIndex = 0;
-  let m;
-  while ((m = tokenRe.exec(s)) !== null) {
-    if (m.index !== lastIndex) return undefined;
-    lastIndex = tokenRe.lastIndex;
-    matched = true;
-    const num = Number(m[1]);
-    const unit = m[2].toLowerCase();
-    if (unit === 'ms') totalSec += num / 1000;
-    else if (unit === 's') totalSec += num;
-    else if (unit === 'm') totalSec += num * 60;
-    else if (unit === 'h') totalSec += num * 3600;
-  }
-  if (!matched || lastIndex !== s.length || totalSec <= 0) return undefined;
-  return Math.max(1, Math.round(totalSec));
-}
-
-function formatSecondsToDuration(val) {
-  if (val === undefined || val === null || val === '') return undefined;
-  if (typeof val === 'string' && /[a-z]/i.test(val)) return val.trim();
-  const num = Number(val);
-  if (!Number.isFinite(num) || num <= 0) return undefined;
-  return `${Math.round(num)}s`;
-}
+import { parseDurationToSeconds, formatSecondsToDuration } from '../common/units.js';
 
 const spec = {
   type: 'anytls',
