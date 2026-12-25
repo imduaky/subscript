@@ -154,9 +154,16 @@ export function validateAndNormalizeNode(input) {
         config[field.key] = num;
       }
     }
-    if (field.key === 'server_port' && config.server_port !== undefined) {
-      if (config.server_port < 1 || config.server_port > 65535) {
-        errors.push('Field "server_port" must be between 1 and 65535');
+    if (field.key === 'server_port' && config.server_port !== undefined && config.server_port !== '' && config.server_port !== null) {
+      const hasPortHopping =
+        type === 'hysteria2' &&
+        (Array.isArray(config.server_ports)
+          ? config.server_ports.length > 0
+          : Boolean(String(config.server_ports || '').trim()));
+      if (!(hasPortHopping && Number(config.server_port) === 0)) {
+        if (config.server_port < 1 || config.server_port > 65535) {
+          errors.push('Field "server_port" must be between 1 and 65535');
+        }
       }
     }
     if (field.type === 'wireguard_peers') {
@@ -172,6 +179,20 @@ export function validateAndNormalizeNode(input) {
         });
       }
     } else if (field.required) {
+      // Allow Hysteria2 port-hopping (`server_ports`) to omit `server_port`,
+      // and TUIC v4 (`token`) to omit `uuid`.
+      if (
+        type === 'hysteria2' &&
+        field.key === 'server_port' &&
+        (Array.isArray(config.server_ports)
+          ? config.server_ports.length > 0
+          : Boolean(String(config.server_ports || '').trim()))
+      ) {
+        continue;
+      }
+      if (type === 'tuic' && field.key === 'uuid' && Boolean(String(config.token || '').trim())) {
+        continue;
+      }
       const missing =
         val === undefined ||
         val === null ||

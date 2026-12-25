@@ -14,7 +14,7 @@ import { applyNodeOverrides } from './applyOverride.js';
 import { normalizeProduceOptions, buildProducerContext } from './base.js';
 import { parseMihomoNodes } from '../parser.js';
 
-const DEFAULT_MIHOMO_VERSION = getTargetPlatform('mihomo')?.defaultVersion || '1.19.12';
+const DEFAULT_MIHOMO_VERSION = getTargetPlatform('mihomo')?.defaultVersion || '1.19.36';
 
 function normalizeProducerInit(versionOrOpts, fallbackVersion) {
   if (typeof versionOrOpts === 'string' && versionOrOpts.trim()) {
@@ -39,6 +39,7 @@ export function createMihomoProducer(versionOrOpts = {}) {
 
   return {
     version,
+    channel: 'stable',
     semver,
     target: 'mihomo',
     ua: uaInfo,
@@ -61,6 +62,7 @@ export function createMihomoProducer(versionOrOpts = {}) {
         if (!mod || typeof mod.toMihomo !== 'function') continue;
         if (mod.spec.category === NODE_CATEGORIES.GROUP && !includeGroups) continue;
         const base = mod.toMihomo(node, ctx);
+        if (!base) continue;
         const finalNode = applyNodeOverrides(base, node, ctx);
         if (finalNode) {
           delete finalNode.nodeMeta;
@@ -81,6 +83,7 @@ export function createMihomoProducer(versionOrOpts = {}) {
         const mod = PROTOCOL_REGISTRY[node.type];
         if (!mod || typeof mod.toMihomo !== 'function') continue;
         const base = mod.toMihomo(node, ctx);
+        if (!base) continue;
         const finalNode = applyNodeOverrides(base, node, ctx);
         if (!finalNode) continue;
         delete finalNode.nodeMeta;

@@ -165,6 +165,10 @@ export default {
     exportTitle: "Conversion Preview ({{count}})",
     livePreviewTitle: "Live Preview",
     previewInternal: "Internal Object",
+    versionChannel: "Channel",
+    channelStable: "Stable",
+    channelTesting: "Testing",
+    targetVersion: "Version",
     nodeScriptTitle: "Node Script",
     enableOverride: "Apply Overrides",
     privateWarning:

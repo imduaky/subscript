@@ -26,6 +26,8 @@ import {
   MUX_PROTOCOLS,
   TLS_VERSIONS,
   UTLS_FINGERPRINTS,
+  getPlatformChannels,
+  getPlatformVersions,
 } from '@subscript/core';
 import {
   NO_PM_SLOT_PROPS,
@@ -52,6 +54,10 @@ export function renderNodeSidePanel(
     updateTls,
     previewTarget,
     setPreviewTarget,
+    previewChannel,
+    setPreviewChannel,
+    previewVersion,
+    setPreviewVersion,
     previewEnableOverride,
     setPreviewEnableOverride,
     livePreview,
@@ -72,6 +78,9 @@ export function renderNodeSidePanel(
   },
 ) {
   if (panelId === 'preview') {
+    const previewChannels = previewTarget !== 'internal' ? getPlatformChannels(previewTarget) : [];
+    const previewVersions =
+      previewTarget !== 'internal' ? getPlatformVersions(previewTarget, previewChannel) : [];
     return {
       title: t('nodes.livePreviewTitle'),
       body: (
@@ -82,8 +91,9 @@ export function renderNodeSidePanel(
             alignItems="center"
             justifyContent="space-between"
             flexWrap="wrap"
+            gap={1}
           >
-            <FormControl size="small" sx={{ minWidth: 155 }}>
+            <FormControl size="small" sx={{ minWidth: 145 }}>
               <InputLabel>{t('overrides.target')}</InputLabel>
               <Select
                 label={t('overrides.target')}
@@ -108,9 +118,48 @@ export function renderNodeSidePanel(
                   />
                 }
                 label={<Typography variant="caption">{t('nodes.enableOverride')}</Typography>}
+                sx={{ m: 0 }}
               />
             )}
           </Stack>
+          {previewTarget !== 'internal' && (
+            <Stack direction="row" spacing={1} alignItems="center">
+              {previewChannels.length > 1 && (
+                <FormControl size="small" sx={{ minWidth: 112 }}>
+                  <InputLabel>{t('nodes.versionChannel')}</InputLabel>
+                  <Select
+                    label={t('nodes.versionChannel')}
+                    value={previewChannel}
+                    onChange={(e) => setPreviewChannel(e.target.value)}
+                  >
+                    {previewChannels.map((ch) => (
+                      <MenuItem key={ch} value={ch}>
+                        {ch === 'testing' ? t('nodes.channelTesting') : t('nodes.channelStable')}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              )}
+              {previewVersions.length > 0 && (
+                <FormControl size="small" sx={{ flex: 1, minWidth: 130 }}>
+                  <InputLabel>{t('nodes.targetVersion')}</InputLabel>
+                  <Select
+                    label={t('nodes.targetVersion')}
+                    value={
+                      previewVersions.includes(previewVersion) ? previewVersion : previewVersions[0]
+                    }
+                    onChange={(e) => setPreviewVersion(e.target.value)}
+                  >
+                    {previewVersions.map((ver) => (
+                      <MenuItem key={ver} value={ver}>
+                        {ver}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              )}
+            </Stack>
+          )}
           {livePreview?.error && <PlainHint severity="error">{livePreview.error}</PlainHint>}
           <CodeEditor
             value={livePreview?.text || ''}

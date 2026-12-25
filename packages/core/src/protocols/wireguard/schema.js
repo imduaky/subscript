@@ -25,42 +25,70 @@ export const WIREGUARD_SPEC = {
 };
 
 /**
- * Normalize legacy flat WireGuard fields (`server`, `server_port`, `peer_public_key`, `local_address`)
- * into the full `address` + `peers[]` structure while preserving all multi-peer entries.
+ * Normalize legacy flat WireGuard fields (`server`, `server_port`, `peer_public_key`, `local_address`,
+ * `system_interface`, `interface_name`) into canonical WireGuard config fields without leaking raw
+ * platform keys (`type`, `tag`, `server`, unknown fields, etc.) into `node.config`.
  */
 export function normalizeWireGuardConfig(rawConfig = {}) {
-  const c = structuredClone(rawConfig);
+  const src = rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
+  const c = {};
 
-  if (!c.address && c.local_address) {
-    c.address = toStringList(c.local_address);
-    delete c.local_address;
-  } else if (typeof c.address === 'string') {
-    c.address = toStringList(c.address);
+  const rawAddress = src.address !== undefined ? src.address : src.local_address;
+  if (rawAddress !== undefined) {
+    c.address = toStringList(rawAddress);
   }
 
-  if (!Array.isArray(c.peers) || c.peers.length === 0) {
-    if (c.server || c.peer_public_key) {
-      c.peers = [
-        {
-          address: c.server || '',
-          port: Number(c.server_port || 51820),
-          public_key: c.peer_public_key || '',
-          pre_shared_key: c.pre_shared_key || '',
-          allowed_ips: ['0.0.0.0/0', '::/0'],
-          persistent_keepalive_interval: c.persistent_keepalive_interval
-            ? Number(c.persistent_keepalive_interval)
-            : undefined,
-          reserved: c.reserved || '',
-        },
-      ];
-    }
+  if (src.private_key !== undefined) {
+    c.private_key = String(src.private_key || '');
   }
 
-  if (Array.isArray(c.peers)) {
-    c.peers = c.peers.map((peer) => {
+  if (src.mtu !== undefined && src.mtu !== '') {
+    c.mtu = Number(src.mtu);
+  }
+
+  const rawSystem = src.system !== undefined ? src.system : src.system_interface;
+  if (rawSystem !== undefined) {
+    c.system = Boolean(rawSystem);
+  }
+
+  const rawName = src.name !== undefined ? src.name : src.interface_name;
+  if (rawName !== undefined && rawName !== '') {
+    c.name = String(rawName);
+  }
+
+  if (src.listen_port !== undefined && src.listen_port !== '') {
+    c.listen_port = Number(src.listen_port);
+  }
+
+  if (src.udp_timeout !== undefined && src.udp_timeout !== '') {
+    c.udp_timeout = String(src.udp_timeout);
+  }
+
+  if (src.workers !== undefined && src.workers !== '') {
+    c.workers = Number(src.workers);
+  }
+
+  if (src.udp !== undefined) {
+    c.udp = Boolean(src.udp);
+  }
+
+  if (src.remote_dns_resolve !== undefined) {
+    c.remote_dns_resolve = Boolean(src.remote_dns_resolve);
+  }
+
+  if (src.dns !== undefined) {
+    const dnsList = toStringList(src.dns);
+    if (dnsList.length > 0) c.dns = dnsList;
+  }
+
+  if (Array.isArray(src.peers) && src.peers.length > 0) {
+    c.peers = src.peers.map((peer) => {
+      const rawPort = peer?.port ?? peer?.server_port;
+      const hasPort =
+        rawPort !== undefined && rawPort !== '' && !Number.isNaN(Number(rawPort));
       const p = {
-        address: String(peer?.address || '').trim(),
-        port: Number(peer?.port || 51820),
+        address: String(peer?.address || peer?.server || '').trim(),
+        ...(hasPort ? { port: Number(rawPort) } : {}),
         public_key: String(peer?.public_key || '').trim(),
         pre_shared_key: String(peer?.pre_shared_key || '').trim(),
         allowed_ips: toStringList(peer?.allowed_ips ?? '0.0.0.0/0, ::/0'),
@@ -75,6 +103,26 @@ export function normalizeWireGuardConfig(rawConfig = {}) {
       };
       return p;
     });
+  } else if (src.server || src.peer_public_key) {
+    c.peers = [
+      {
+        address: String(src.server || '').trim(),
+        port: Number(src.server_port || 51820),
+        public_key: String(src.peer_public_key || '').trim(),
+        pre_shared_key: String(src.pre_shared_key || '').trim(),
+        allowed_ips: ['0.0.0.0/0', '::/0'],
+        persistent_keepalive_interval:
+          src.persistent_keepalive_interval !== undefined &&
+          src.persistent_keepalive_interval !== ''
+            ? Number(src.persistent_keepalive_interval)
+            : undefined,
+        reserved: Array.isArray(src.reserved)
+          ? src.reserved.join(',')
+          : String(src.reserved || '').trim(),
+      },
+    ];
+  } else if (Array.isArray(src.peers)) {
+    c.peers = [];
   }
 
   return c;

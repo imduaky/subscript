@@ -3,6 +3,7 @@ import { Autocomplete, Box, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import {
   getTargetPlatform,
+  getPlatformVersions,
   parseVersionRangeBounds,
   formatVersionRangeBounds,
 } from '@subscript/core';
@@ -20,15 +21,15 @@ export default function VersionRangeInput({ target = 'sing-box', value = '', onC
   const { mode, request } = useApp();
 
   const platform = useMemo(() => getTargetPlatform(target), [target]);
-  const [versions, setVersions] = useState(() => platform?.knownVersions || []);
+  const [versions, setVersions] = useState(() => getPlatformVersions(target, 'all'));
 
   useEffect(() => {
-    const fallback = platform?.knownVersions || [];
+    const fallback = getPlatformVersions(target, 'all');
     setVersions(fallback);
     if (mode !== 'backend' || !target) return;
 
     let cancelled = false;
-    request(`/api/platforms/${encodeURIComponent(target)}/versions`)
+    request(`/api/platforms/${encodeURIComponent(target)}/versions?channel=all`)
       .then((res) => {
         if (!cancelled && Array.isArray(res?.versions) && res.versions.length > 0) {
           setVersions(res.versions);

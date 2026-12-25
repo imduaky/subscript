@@ -23,6 +23,11 @@ import {
   matchesVersionRange,
   parseVersionRangeBounds,
   formatVersionRangeBounds,
+  getPlatformChannels,
+  getPlatformVersions,
+  getPlatformDefaultVersion,
+  classifyPlatformVersionChannel,
+  isSupportedPlatformVersion,
 } from '../src/index.js';
 
 test('supports all 21 modular Phase 1 node, endpoint, and logical group types', () => {
@@ -199,17 +204,26 @@ test('Full TLS / uTLS / Reality / ECH fields round-trip in Sing-box and Mihomo a
   assert.equal(node.config.tls.reality.public_key, 'pub-reality-key');
   assert.equal(node.config.tls.ech.enabled, true);
 
-  const sbOut = createSingBoxProducer({ version: '1.14.1' }).produce([node]);
+  const sbLegacyOut = createSingBoxProducer({ version: '1.12.25' }).produce([node]);
+  assert.equal(sbLegacyOut[0].tls.ech.pq_signature_schemes_enabled, true);
+
+  const sbOut = createSingBoxProducer({ version: '1.14.11' }).produce([node]);
   assert.deepEqual(sbOut[0].tls.alpn, ['h2', 'http/1.1']);
   assert.equal(sbOut[0].tls.min_version, '1.2');
   assert.equal(sbOut[0].tls.max_version, '1.3');
   assert.equal(sbOut[0].tls.utls.fingerprint, 'chrome');
   assert.equal(sbOut[0].tls.reality.short_id, 'ab12cd');
-  assert.equal(sbOut[0].tls.ech.pq_signature_schemes_enabled, true);
+  // Removed in Sing-box 1.13.0 — must be stripped on >= 1.13.0
+  assert.equal(sbOut[0].tls.ech.pq_signature_schemes_enabled, undefined);
+  assert.deepEqual(sbOut[0].tls.ech.config, ['ech-cfg-1']);
 
-  const mhOut = createMihomoProducer({ version: '1.19.0' }).produce([node]);
+  const mhOut = createMihomoProducer({ version: '1.19.36' }).produce([node]);
+  assert.equal(mhOut[0].servername, 'www.microsoft.com');
+  assert.equal(mhOut[0].sni, undefined);
   assert.equal(mhOut[0]['client-fingerprint'], 'chrome');
   assert.equal(mhOut[0]['reality-opts']['public-key'], 'pub-reality-key');
+  assert.equal(mhOut[0]['ech-opts'].enable, true);
+  assert.equal(mhOut[0]['ech-opts'].config, 'ech-cfg-1');
 });
 
 test('Unified search & label expression engine supports wildcards, negation, and parenthesized boolean expressions', () => {
@@ -474,4 +488,225 @@ test('createMihomoProducer().parse() and createSingBoxProducer().parse() return 
   assert.equal(sbNodes[0].name, '香港 Trojan');
   assert.equal(sbNodes[0].type, 'trojan');
   assert.deepEqual(sbNodes[0].nodeMeta.label, {});
+});
+
+test('Release channels (stable/testing) and 2-year cutoff policy for Sing-box and Mihomo', () => {
+  // Sing-box supports stable (>= 1.11.0) and testing (ONLY latest 1.15.x)
+  assert.deepEqual(getPlatformChannels('sing-box'), ['stable', 'testing']);
+  assert.equal(getPlatformDefaultVersion('sing-box', 'stable'), '1.14.11');
+  assert.equal(getPlatformDefaultVersion('sing-box', 'testing'), '1.15.0-beta.6');
+  assert.equal(classifyPlatformVersionChannel('sing-box', '1.14.11'), 'stable');
+  assert.equal(classifyPlatformVersionChannel('sing-box', '1.11.0'), 'stable');
+  assert.equal(classifyPlatformVersionChannel('sing-box', '1.15.0-beta.6'), 'testing');
+  assert.equal(classifyPlatformVersionChannel('sing-box', '1.15.0-alpha.1'), 'testing');
+  // Rejected: older pre-release lines & versions older than 2 years (< 1.11.0)
+  assert.equal(classifyPlatformVersionChannel('sing-box', '1.14.0-alpha.1'), null);
+  assert.equal(classifyPlatformVersionChannel('sing-box', '1.10.7'), null);
+  assert.equal(isSupportedPlatformVersion('sing-box', '1.9.7'), false);
+  assert.equal(compareVersions('1.15.0-beta.6', '1.15.0-beta.5'), 1);
+  assert.equal(compareVersions('1.15.0-beta.1', '1.14.11'), 1);
+
+  // Sing-box producer channel option picks testing default when version omitted
+  const sbTestProd = createSingBoxProducer({ channel: 'testing' });
+  assert.equal(sbTestProd.channel, 'testing');
+  assert.equal(sbTestProd.version, '1.15.0-beta.6');
+
+  // Mihomo supports stable ONLY (>= 1.19.0); drops < 1.19.0 and pre-releases
+  assert.deepEqual(getPlatformChannels('mihomo'), ['stable']);
+  assert.equal(getPlatformDefaultVersion('mihomo', 'stable'), '1.19.36');
+  assert.equal(classifyPlatformVersionChannel('mihomo', '1.19.36'), 'stable');
+  assert.equal(classifyPlatformVersionChannel('mihomo', '1.19.0'), 'stable');
+  assert.equal(classifyPlatformVersionChannel('mihomo', '1.18.10'), null);
+  assert.equal(classifyPlatformVersionChannel('mihomo', '1.20.0-alpha.1'), null);
+  assert.ok(getPlatformVersions('mihomo', 'stable').every((v) => v.startsWith('1.19.')));
+});
+
+test('Sing-box supported version gating (1.11 -> 1.14.11 / 1.15-beta): WireGuard, Tailscale, Block, Direct, AnyTLS, Naive, Snell', () => {
+  const wg = validateAndNormalizeNode({
+    name: 'WG-Test',
+    type: 'wireguard',
+    config: {
+      address: ['10.0.0.2/32'],
+      private_key: 'priv',
+      system: true,
+      name: 'wg0',
+      listen_port: 51820,
+      peers: [{ address: '1.2.3.4', port: 51820, public_key: 'pub', reserved: 'AAAA', persistent_keepalive_interval: 25 }],
+    },
+  }).node;
+  const ts = validateAndNormalizeNode({
+    name: 'TS-Test',
+    type: 'tailscale',
+    config: { auth_key: 'tskey-1', hostname: 'node1', accept_routes: false },
+  }).node;
+  const blk = validateAndNormalizeNode({ name: 'BLK', type: 'block', config: {} }).node;
+  const dir = validateAndNormalizeNode({
+    name: 'DIR',
+    type: 'direct',
+    config: { override_address: '1.1.1.1', override_port: 53 },
+  }).node;
+  const anytls = validateAndNormalizeNode({
+    name: 'ANY',
+    type: 'anytls',
+    config: { server: '1.1.1.1', server_port: 443, password: 'pw' },
+  }).node;
+  const naive = validateAndNormalizeNode({
+    name: 'NAIVE',
+    type: 'naive',
+    config: {
+      server: '1.1.1.1',
+      server_port: 443,
+      username: 'u',
+      password: 'p',
+      udp_over_tcp: { enabled: true, version: 2 },
+      tls: { enabled: true, server_name: 'naive.example.com', insecure: true, alpn: ['h2'] },
+    },
+  }).node;
+  const snell = validateAndNormalizeNode({
+    name: 'SNELL',
+    type: 'snell',
+    config: { server: '1.1.1.1', server_port: 443, psk: 'psk1', version: 4, obfs_mode: 'http', obfs_host: 'bing.com' },
+  }).node;
+
+  const all = [wg, ts, blk, dir, anytls, naive, snell];
+
+  // Sing-box 1.11.15 (minimum supported line): WG in endpoints[], block & direct.override_address present, no tailscale/anytls/naive/snell
+  const v111 = createSingBoxProducer({ version: '1.11.15' }).produceSplit(all);
+  assert.equal(v111.endpoints.length, 1);
+  const wg111 = v111.endpoints.find((e) => e.tag === 'WG-Test');
+  assert.ok(wg111);
+  assert.deepEqual(wg111.address, ['10.0.0.2/32']);
+  assert.equal(wg111.system, true);
+  assert.deepEqual(wg111.peers[0].reserved, [0, 0, 0]);
+  assert.ok(v111.outbounds.some((o) => o.tag === 'BLK'));
+  assert.equal(v111.outbounds.find((o) => o.tag === 'DIR').override_address, '1.1.1.1');
+  assert.ok(!v111.outbounds.some((o) => ['ANY', 'NAIVE', 'SNELL'].includes(o.tag)));
+
+  // Sing-box 1.14.11 (stable) & 1.15.0-beta.6 (testing): WG & TS in endpoints[], block omitted, direct.override_address stripped, anytls/naive/snell present
+  for (const ver of ['1.14.11', '1.15.0-beta.6']) {
+    const out = createSingBoxProducer({ version: ver }).produceSplit(all);
+    assert.equal(out.endpoints.length, 2);
+    assert.ok(!out.outbounds.some((o) => o.tag === 'BLK'));
+    assert.equal(out.outbounds.find((o) => o.tag === 'DIR').override_address, undefined);
+    assert.equal(out.outbounds.find((o) => o.tag === 'ANY').tls.enabled, true);
+
+    const naiveOut = out.outbounds.find((o) => o.tag === 'NAIVE');
+    assert.equal(naiveOut.tls.server_name, 'naive.example.com');
+    assert.equal(naiveOut.tls.insecure, undefined); // Cronet-only TLS
+    assert.equal(naiveOut.tls.alpn, undefined);
+    assert.deepEqual(naiveOut.udp_over_tcp, { enabled: true, version: 2 });
+
+    const snellOut = out.outbounds.find((o) => o.tag === 'SNELL');
+    assert.equal(snellOut.obfs_mode, 'http');
+    assert.equal(snellOut.obfs_host, 'bing.com');
+    assert.equal(snellOut.obfs, undefined);
+  }
+});
+
+test('Mihomo stable parity (v1.19.36): TLS sni/servername, httpupgrade, UoT version, SS plugin-opts, TUIC, Hy2, AnyTLS, Tailscale, Naive, Direct, Selector/URLTest', () => {
+  // 1. Always-TLS Trojan without sni preserves skip-cert-verify/alpn & emits sni only (no tls: true)
+  const trParsed = parseImportText(
+    `proxies:\n  - name: TR-1\n    type: trojan\n    server: 1.1.1.1\n    port: 443\n    password: pw\n    skip-cert-verify: true\n    alpn: [h2]\n`,
+    { format: 'mihomo' },
+  );
+  assert.equal(trParsed.nodes[0].config.tls.enabled, true);
+  assert.equal(trParsed.nodes[0].config.tls.insecure, true);
+  assert.deepEqual(trParsed.nodes[0].config.tls.alpn, ['h2']);
+  const trMh = createMihomoProducer({ version: '1.19.36' }).produce(trParsed.nodes)[0];
+  assert.equal(trMh.tls, undefined);
+  assert.equal(trMh.servername, undefined);
+  assert.equal(trMh['skip-cert-verify'], true);
+
+  // 2. HTTPUpgrade cross-platform mapping (Sing-box top-level host <-> Mihomo ws-opts.v2ray-http-upgrade)
+  const vlHu = validateAndNormalizeNode({
+    name: 'VL-HU',
+    type: 'vless',
+    config: {
+      server: '1.2.3.4',
+      server_port: 443,
+      uuid: '11111111-1111-1111-1111-111111111111',
+      packet_encoding: '',
+      tls: { enabled: true, server_name: 'sni.example.com' },
+      transport: { type: 'httpupgrade', path: '/hu', host: 'cdn.example.com' },
+    },
+  }).node;
+  const vlSb = createSingBoxProducer({ version: '1.14.11' }).produce([vlHu])[0];
+  assert.equal(vlSb.transport.type, 'httpupgrade');
+  assert.equal(vlSb.transport.host, 'cdn.example.com');
+  assert.equal(vlSb.transport.headers, undefined);
+  assert.equal(vlSb.packet_encoding, '');
+  const vlMh = createMihomoProducer({ version: '1.19.36' }).produce([vlHu])[0];
+  assert.equal(vlMh.network, 'ws');
+  assert.equal(vlMh['ws-opts']['v2ray-http-upgrade'], true);
+  assert.equal(vlMh['ws-opts'].headers.Host, 'cdn.example.com');
+  assert.equal(vlMh.servername, 'sni.example.com');
+  assert.equal(vlMh.sni, undefined);
+
+  // 3. Shadowsocks plugin-opts + udp-over-tcp-version + SS-2022 3-key EIH
+  const ssParsed = parseImportText(
+    `proxies:\n  - name: SS-1\n    type: ss\n    server: 1.1.1.1\n    port: 443\n    cipher: 2022-blake3-aes-128-gcm\n    password: "k1:k2:u3"\n    udp-over-tcp: true\n    udp-over-tcp-version: 2\n    plugin: obfs\n    plugin-opts:\n      mode: tls\n      host: bing.com\n`,
+    { format: 'mihomo' },
+  );
+  assert.equal(ssParsed.nodes[0].config.password, 'k1:k2');
+  assert.equal(ssParsed.nodes[0].config.secondary_password, 'u3');
+  assert.equal(ssParsed.nodes[0].config.udp_over_tcp.version, 2);
+  const ssMh = createMihomoProducer({ version: '1.19.36' }).produce(ssParsed.nodes)[0];
+  assert.equal(ssMh.password, 'k1:k2:u3');
+  assert.equal(ssMh['udp-over-tcp'], true);
+  assert.equal(ssMh['udp-over-tcp-version'], 2);
+  assert.deepEqual(ssMh['plugin-opts'], { mode: 'tls', host: 'bing.com' });
+
+  // 4. Hysteria2 port hopping + Gbps bandwidth parsing + TUIC udp_over_stream & v4 token
+  const hy2Parsed = parseImportText(
+    `proxies:\n  - name: HY2-Hop\n    type: hysteria2\n    server: 1.1.1.1\n    ports: 20000-30000\n    hop-interval: 30\n    password: pw\n    up: 1 Gbps\n    down: 500 Kbps\n`,
+    { format: 'mihomo' },
+  );
+  assert.equal(hy2Parsed.nodes.length, 1);
+  assert.equal(hy2Parsed.nodes[0].config.up_mbps, 1000);
+  assert.equal(hy2Parsed.nodes[0].config.down_mbps, 1);
+  const hy2Sb = createSingBoxProducer({ version: '1.14.11' }).produce(hy2Parsed.nodes)[0];
+  assert.deepEqual(hy2Sb.server_ports, ['20000:30000']);
+  assert.equal(hy2Sb.server_port, undefined);
+
+  const tuicV4 = parseImportText(
+    `proxies:\n  - name: TUIC-v4\n    type: tuic\n    server: 1.1.1.1\n    port: 443\n    token: tok123\n    disable-sni: true\n`,
+    { format: 'mihomo' },
+  );
+  assert.equal(tuicV4.nodes.length, 1);
+  const tuicMh = createMihomoProducer({ version: '1.19.36' }).produce(tuicV4.nodes)[0];
+  assert.equal(tuicMh.token, 'tok123');
+  assert.equal(tuicMh.uuid, undefined);
+  assert.equal(tuicMh['disable-sni'], true);
+
+  // 5. Tailscale (>= 1.19.25) & Naive (>= 1.19.36) & Direct & Selector block->REJECT & URLTest tolerance: 0
+  const tsNode = validateAndNormalizeNode({
+    name: 'TS-MH',
+    type: 'tailscale',
+    config: { auth_key: 'k', hostname: 'h', accept_routes: false },
+  }).node;
+  assert.equal(createMihomoProducer({ version: '1.19.20' }).produce([tsNode]).length, 0);
+  const tsMh = createMihomoProducer({ version: '1.19.36' }).produce([tsNode])[0];
+  assert.equal(tsMh.type, 'tailscale');
+  assert.equal(tsMh['accept-routes'], false);
+
+  const dirNode = validateAndNormalizeNode({ name: 'MyDirect', type: 'direct', config: {} }).node;
+  const blkNode = validateAndNormalizeNode({ id: 'blk-1', name: 'MyBlock', type: 'block', config: {} }).node;
+  const selNode = validateAndNormalizeNode({
+    name: 'Pick',
+    type: 'selector',
+    config: { members: [{ kind: 'node', id: 'blk-1' }, { kind: 'node', id: 'd-1' }], default: 'MyDirect' },
+  }).node;
+  const dirWithId = { ...dirNode, id: 'd-1' };
+  const utNode = validateAndNormalizeNode({
+    name: 'Auto',
+    type: 'urltest',
+    config: { members: [{ kind: 'node', id: 'd-1' }], interval: '1m30s', tolerance: 0 },
+  }).node;
+
+  const mhSplit = createMihomoProducer({ version: '1.19.36' }).produceSplit([dirWithId, blkNode, selNode, utNode]);
+  assert.equal(mhSplit.proxies.find((p) => p.name === 'MyDirect').type, 'direct');
+  assert.deepEqual(mhSplit['proxy-groups'].find((g) => g.name === 'Pick').proxies, ['MyDirect', 'REJECT']);
+  const autoGrp = mhSplit['proxy-groups'].find((g) => g.name === 'Auto');
+  assert.equal(autoGrp.interval, 90);
+  assert.equal(autoGrp.tolerance, 0);
 });

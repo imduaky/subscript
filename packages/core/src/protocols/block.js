@@ -1,4 +1,5 @@
 import { extractUnknownFields } from '../common/merge.js';
+import { compareVersions } from '../common/ua.js';
 
 const spec = {
   type: 'block',
@@ -21,7 +22,9 @@ function parseSingBox(obj) {
   };
 }
 
-function toSingBox(node) {
+function toSingBox(node, ctx) {
+  // `block` outbound was deprecated in 1.11.0 and removed in 1.13.0
+  if (!ctx?.version || compareVersions(ctx.version, '1.13.0') >= 0) return null;
   return { type: 'block', tag: node.name };
 }
 

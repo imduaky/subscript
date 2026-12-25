@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Button,
   DialogActions,
@@ -16,6 +16,9 @@ import yaml from 'js-yaml';
 import { useTranslation } from 'react-i18next';
 import {
   TARGET_PLATFORMS,
+  getPlatformChannels,
+  getPlatformDefaultVersion,
+  getPlatformVersions,
   attachNodeMeta,
   detectCycles,
   createSingBoxProducer,
@@ -31,6 +34,8 @@ import PlainHint from './PlainHint.jsx';
 export function buildConversionPreview({
   nodes = [],
   target = 'internal',
+  version = '',
+  channel = 'stable',
   enableOverride = true,
   groups = [],
   overrides = [],
@@ -56,7 +61,8 @@ export function buildConversionPreview({
       };
     }
     if (target === 'sing-box') {
-      const split = createSingBoxProducer({ ua: navigator.userAgent }).produceSplit(nodes, {
+      const effectiveVer = version || getPlatformDefaultVersion('sing-box', channel);
+      const split = createSingBoxProducer({ version: effectiveVer, channel }).produceSplit(nodes, {
         enableOverride,
         groups,
         overridesById,
@@ -70,7 +76,8 @@ export function buildConversionPreview({
         lang: 'json',
       };
     }
-    const split = createMihomoProducer({ ua: navigator.userAgent }).produceSplit(nodes, {
+    const effectiveVer = version || getPlatformDefaultVersion('mihomo', 'stable');
+    const split = createMihomoProducer({ version: effectiveVer }).produceSplit(nodes, {
       enableOverride,
       groups,
       overridesById,
@@ -99,14 +106,48 @@ export default function ConversionPreviewDialog({
 }) {
   const { t } = useTranslation();
   const { notify } = useApp();
-  // Default preview target is SubScript's canonical internal object for easy scripting & debugging
   const [target, setTarget] = useState('internal');
+  const [channel, setChannel] = useState('stable');
+  const [version, setVersion] = useState('');
   const [enableOverride, setEnableOverride] = useState(true);
+
+  const availableChannels = useMemo(
+    () => (target !== 'internal' ? getPlatformChannels(target) : []),
+    [target],
+  );
+  const availableVersions = useMemo(
+    () => (target !== 'internal' ? getPlatformVersions(target, channel) : []),
+    [target, channel],
+  );
+
+  useEffect(() => {
+    if (target === 'internal') {
+      setChannel('stable');
+      setVersion('');
+      return;
+    }
+    const channels = getPlatformChannels(target);
+    const nextChannel = channels.includes(channel) ? channel : 'stable';
+    if (nextChannel !== channel) setChannel(nextChannel);
+    const list = getPlatformVersions(target, nextChannel);
+    if (!version || !list.includes(version)) {
+      setVersion(getPlatformDefaultVersion(target, nextChannel) || list[0] || '');
+    }
+  }, [target, channel, version]);
 
   const preview = useMemo(() => {
     if (!open) return { text: '', cycles: [], error: '', lang: 'json' };
-    return buildConversionPreview({ nodes, target, enableOverride, groups, overrides, overridePipelines });
-  }, [open, nodes, target, enableOverride, groups, overrides, overridePipelines]);
+    return buildConversionPreview({
+      nodes,
+      target,
+      version,
+      channel,
+      enableOverride,
+      groups,
+      overrides,
+      overridePipelines,
+    });
+  }, [open, nodes, target, version, channel, enableOverride, groups, overrides, overridePipelines]);
 
   return (
     <AppDialog open={open} onClose={onClose} maxWidth="md" fullWidth>
@@ -116,22 +157,68 @@ export default function ConversionPreviewDialog({
       />
       <DialogContent dividers>
         <Stack spacing={1.5}>
-          <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" spacing={1}>
-            <FormControl size="small" sx={{ minWidth: 210 }}>
-              <InputLabel>{t('overrides.target')}</InputLabel>
-              <Select
-                label={t('overrides.target')}
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-              >
-                <MenuItem value="internal">{t('nodes.previewInternal')} (JSON)</MenuItem>
-                {TARGET_PLATFORMS.map((p) => (
-                  <MenuItem key={p.id} value={p.id}>
-                    {p.label} ({p.defaultFormat.toUpperCase()})
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+              <FormControl size="small" sx={{ minWidth: 180 }}>
+                <InputLabel>{t('overrides.target')}</InputLabel>
+                <Select
+                  label={t('overrides.target')}
+                  value={target}
+                  onChange={(e) => {
+                    const nextTarget = e.target.value;
+                    setTarget(nextTarget);
+                    setChannel('stable');
+                    setVersion(nextTarget === 'internal' ? '' : getPlatformDefaultVersion(nextTarget, 'stable'));
+                  }}
+                >
+                  <MenuItem value="internal">{t('nodes.previewInternal')} (JSON)</MenuItem>
+                  {TARGET_PLATFORMS.map((p) => (
+                    <MenuItem key={p.id} value={p.id}>
+                      {p.label} ({p.defaultFormat.toUpperCase()})
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+
+              {target !== 'internal' && availableChannels.length > 1 && (
+                <FormControl size="small" sx={{ minWidth: 120 }}>
+                  <InputLabel>{t('nodes.versionChannel')}</InputLabel>
+                  <Select
+                    label={t('nodes.versionChannel')}
+                    value={channel}
+                    onChange={(e) => {
+                      const nextCh = e.target.value;
+                      setChannel(nextCh);
+                      setVersion(getPlatformDefaultVersion(target, nextCh));
+                    }}
+                  >
+                    {availableChannels.map((ch) => (
+                      <MenuItem key={ch} value={ch}>
+                        {ch === 'testing' ? t('nodes.channelTesting') : t('nodes.channelStable')}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              )}
+
+              {target !== 'internal' && availableVersions.length > 0 && (
+                <FormControl size="small" sx={{ minWidth: 145 }}>
+                  <InputLabel>{t('nodes.targetVersion')}</InputLabel>
+                  <Select
+                    label={t('nodes.targetVersion')}
+                    value={availableVersions.includes(version) ? version : availableVersions[0]}
+                    onChange={(e) => setVersion(e.target.value)}
+                  >
+                    {availableVersions.map((ver) => (
+                      <MenuItem key={ver} value={ver}>
+                        {ver}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              )}
+            </Stack>
+
             {target !== 'internal' && (
               <FormControlLabel
                 control={

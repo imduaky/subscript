@@ -3,6 +3,8 @@ import yaml from 'js-yaml';
 import {
   TARGET_PLATFORMS,
   getTargetPlatform,
+  getPlatformVersions,
+  classifyPlatformVersionChannel,
   isValidTargetPlatformId,
   validateLabels,
 } from '@subscript/core';
@@ -37,14 +39,15 @@ function parseReleaseTagVersion(tagName) {
   const clean = String(tagName || '')
     .trim()
     .replace(/^v/i, '');
-  if (!/^\d+\.\d+\.\d+$/.test(clean)) return null;
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(clean)) return null;
   return clean;
 }
 
 export function registerOverrideRoutes(app, { db, auth }) {
   /**
-   * Fetch known & live GitHub release versions for a target platform (cached in `cache_entries`).
-   * Gracefully falls back to curated `TARGET_PLATFORMS[target].knownVersions` when offline.
+   * Fetch supported release versions by channel (`stable` | `testing` | `all`) for a target platform.
+   * Filters out versions older than the 2-year cutoff (`minSupportedVersion`) and restricts pre-releases
+   * exclusively to the platform's active testing minor line (e.g. Sing-box `1.15.x`).
    */
   app.get('/api/platforms/:target/versions', { preHandler: auth.requireAuth }, async (request, reply) => {
     const targetId = String(request.params.target || '').trim().toLowerCase();
@@ -53,25 +56,55 @@ export function registerOverrideRoutes(app, { db, auth }) {
       return reply.code(404).send({ error: `Unknown target platform: ${targetId}` });
     }
 
-    const fallback = Array.isArray(platform.knownVersions) ? [...platform.knownVersions] : [];
-    const cacheKey = `platform_versions:${targetId}`;
+    const rawChannel = String(request.query?.channel || 'stable').trim().toLowerCase();
+    const requestedChannel =
+      rawChannel === 'all'
+        ? 'all'
+        : platform.supportedChannels.includes(rawChannel)
+          ? rawChannel
+          : platform.defaultChannel || 'stable';
+
+    const fallbackChannels = {
+      stable: getPlatformVersions(targetId, 'stable'),
+      ...(platform.supportedChannels.includes('testing')
+        ? { testing: getPlatformVersions(targetId, 'testing') }
+        : {}),
+    };
+
+    const pickForChannel = (channelsObj) => {
+      if (requestedChannel === 'all') {
+        return [...(channelsObj.testing || []), ...(channelsObj.stable || [])];
+      }
+      return channelsObj[requestedChannel] || channelsObj.stable || [];
+    };
+
+    const cacheKey = `platform_versions_v2:${targetId}`;
     const cachedText = db.getCache(cacheKey);
     if (cachedText !== null) {
       try {
         const parsed = JSON.parse(cachedText);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return { target: targetId, versions: parsed, source: 'cache' };
+        if (parsed && Array.isArray(parsed.stable) && parsed.stable.length > 0) {
+          return {
+            target: targetId,
+            channel: requestedChannel,
+            defaultChannel: platform.defaultChannel,
+            supportedChannels: platform.supportedChannels,
+            minSupportedVersion: platform.minSupportedVersion,
+            channels: parsed,
+            versions: pickForChannel(parsed),
+            source: 'cache',
+          };
         }
       } catch {
         // ignore corrupted cache entry
       }
     }
 
-    let merged = [...fallback];
+    let mergedChannels = { ...fallbackChannels };
     let source = 'builtin';
     if (platform.githubRepo) {
       try {
-        const url = `https://api.github.com/repos/${platform.githubRepo}/releases?per_page=40`;
+        const url = `https://api.github.com/repos/${platform.githubRepo}/releases?per_page=60`;
         const res = await safeFetchText(url, {
           timeoutMs: 6000,
           headers: {
@@ -82,13 +115,28 @@ export function registerOverrideRoutes(app, { db, auth }) {
         if (res.ok) {
           const releases = JSON.parse(res.text);
           if (Array.isArray(releases)) {
-            const live = releases
-              .map((r) => parseReleaseTagVersion(r.tag_name))
-              .filter(Boolean);
-            if (live.length > 0) {
-              merged = Array.from(new Set([...live, ...fallback]));
+            const liveStable = [];
+            const liveTesting = [];
+            for (const r of releases) {
+              const ver = parseReleaseTagVersion(r.tag_name);
+              if (!ver) continue;
+              const cls = classifyPlatformVersionChannel(targetId, ver);
+              if (cls === 'stable' && !r.prerelease) liveStable.push(ver);
+              else if (cls === 'testing') liveTesting.push(ver);
+            }
+            if (liveStable.length > 0 || liveTesting.length > 0) {
+              mergedChannels = {
+                stable: Array.from(new Set([...liveStable, ...fallbackChannels.stable])),
+                ...(platform.supportedChannels.includes('testing')
+                  ? {
+                      testing: Array.from(
+                        new Set([...liveTesting, ...(fallbackChannels.testing || [])]),
+                      ),
+                    }
+                  : {}),
+              };
               source = 'github';
-              db.setCache(cacheKey, JSON.stringify(merged), 6 * 3600 * 1000);
+              db.setCache(cacheKey, JSON.stringify(mergedChannels), 6 * 3600 * 1000);
             }
           }
         }
@@ -97,7 +145,16 @@ export function registerOverrideRoutes(app, { db, auth }) {
       }
     }
 
-    return { target: targetId, versions: merged, source };
+    return {
+      target: targetId,
+      channel: requestedChannel,
+      defaultChannel: platform.defaultChannel,
+      supportedChannels: platform.supportedChannels,
+      minSupportedVersion: platform.minSupportedVersion,
+      channels: mergedChannels,
+      versions: pickForChannel(mergedChannels),
+      source,
+    };
   });
 
   app.get('/api/platforms', { preHandler: auth.requireAuth }, async () => {

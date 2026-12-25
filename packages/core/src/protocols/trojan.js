@@ -1,7 +1,7 @@
 import { extractUnknownFields } from '../common/merge.js';
 import { buildSingBoxTls, parseSingBoxTls, applyMihomoTls, parseMihomoTls, MIHOMO_TLS_KEYS } from '../common/tls.js';
 import { buildSingBoxTransport, parseSingBoxTransport, applyMihomoTransport, parseMihomoTransport, MIHOMO_TRANSPORT_KEYS } from '../common/transport.js';
-import { buildSingBoxMux, buildMihomoSmux, parseMihomoSmux } from '../common/mux.js';
+import { buildSingBoxMux, parseSingBoxMux, buildMihomoSmux, parseMihomoSmux } from '../common/mux.js';
 
 const spec = {
   type: 'trojan',
@@ -31,7 +31,8 @@ function parseSingBox(obj) {
   if (tls) config.tls = tls;
   const transport = parseSingBoxTransport(obj.transport);
   if (transport) config.transport = transport;
-  if (obj.multiplex?.enabled) config.multiplex = structuredClone(obj.multiplex);
+  const mux = parseSingBoxMux(obj.multiplex);
+  if (mux) config.multiplex = mux;
 
   const unknown = extractUnknownFields(obj, consumed);
   return {
@@ -49,7 +50,8 @@ function parseMihomo(obj) {
     server_port: Number(obj.port || 0),
     password: obj.password || '',
   };
-  const tls = parseMihomoTls(obj);
+  if (obj.udp === false) config.network = 'tcp';
+  const tls = parseMihomoTls(obj, { implicitTls: true });
   if (tls) config.tls = tls;
   const transport = parseMihomoTransport(obj);
   if (transport) config.transport = transport;
@@ -65,7 +67,7 @@ function parseMihomo(obj) {
   };
 }
 
-function toSingBox(node) {
+function toSingBox(node, ctx) {
   const c = node.config || {};
   const out = {
     type: 'trojan',
@@ -75,7 +77,7 @@ function toSingBox(node) {
     password: c.password,
   };
   if (c.network) out.network = c.network;
-  const tls = buildSingBoxTls(c.tls);
+  const tls = buildSingBoxTls(c.tls, { version: ctx?.version });
   if (tls) out.tls = tls;
   const transport = buildSingBoxTransport(c.transport);
   if (transport) out.transport = transport;
@@ -92,10 +94,10 @@ function toMihomo(node) {
     server: c.server,
     port: Number(c.server_port),
     password: c.password,
-    udp: true,
+    udp: c.network !== 'tcp',
   };
-  applyMihomoTls(out, c.tls);
-  applyMihomoTransport(out, c.transport);
+  applyMihomoTls(out, c.tls, { sniField: 'sni', emitTlsFlag: false, supportsReality: true });
+  applyMihomoTransport(out, c.transport, { tlsEnabled: true, allowedNetworks: ['ws', 'grpc'] });
   const smux = buildMihomoSmux(c.multiplex);
   if (smux) out.smux = smux;
   return out;

@@ -1,103 +1,171 @@
 /**
- * Extensible target platform registry.
- * Add new proxy client platforms here without hardcoding platform names in UI or storage schemas.
- * Overrides are strictly platform-specific (`sing-box`, `mihomo`, ...); cross-platform node
- * transformations belong in `NodeScript` (`scriptType: 'node'`).
+ * Extensible target platform registry with explicit release channels (`stable` / `testing`)
+ * and a rolling 2-year support window (versions older than 2 years are dropped).
+ *
+ * - Sing-box:
+ *   - Minimum supported version: `1.11.0` (drops `< 1.11.0`, which are >2 years old).
+ *   - Channels: `stable` (`1.11.x` – `1.14.x`) and `testing` (ONLY latest `1.15.x` pre-release line).
+ * - Mihomo:
+ *   - Minimum supported version: `1.19.0` (drops `< 1.19.0`, which are >2 years old).
+ *   - Channels: `stable` only (`1.19.x`).
  */
+
+import { compareVersions, parseSemver } from './common/ua.js';
+
+export const VERSION_CHANNELS = ['stable', 'testing'];
+
+const SINGBOX_STABLE_VERSIONS = [
+  '1.14.11',
+  '1.14.10',
+  '1.14.9',
+  '1.14.8',
+  '1.14.7',
+  '1.14.6',
+  '1.14.5',
+  '1.14.4',
+  '1.14.3',
+  '1.14.2',
+  '1.14.1',
+  '1.14.0',
+  '1.13.21',
+  '1.13.15',
+  '1.13.10',
+  '1.13.4',
+  '1.13.0',
+  '1.12.25',
+  '1.12.20',
+  '1.12.12',
+  '1.12.0',
+  '1.11.15',
+  '1.11.10',
+  '1.11.0',
+];
+
+const SINGBOX_TESTING_VERSIONS = [
+  '1.15.0-beta.6',
+  '1.15.0-beta.5',
+  '1.15.0-beta.4',
+  '1.15.0-beta.3',
+  '1.15.0-beta.2',
+  '1.15.0-beta.1',
+];
+
+const MIHOMO_STABLE_VERSIONS = [
+  '1.19.36',
+  '1.19.35',
+  '1.19.34',
+  '1.19.30',
+  '1.19.25',
+  '1.19.22',
+  '1.19.20',
+  '1.19.16',
+  '1.19.14',
+  '1.19.12',
+  '1.19.10',
+  '1.19.6',
+  '1.19.0',
+];
 
 export const TARGET_PLATFORMS = [
   {
     id: 'sing-box',
     label: 'Sing-box',
     defaultFormat: 'json',
-    defaultVersion: '1.14.1',
+    defaultChannel: 'stable',
+    supportedChannels: ['stable', 'testing'],
+    minSupportedVersion: '1.11.0',
+    testingMinorPrefix: '1.15.',
+    defaultVersion: '1.14.11',
     importSupported: true,
     githubRepo: 'SagerNet/sing-box',
-    knownVersions: [
-      '1.14.2',
-      '1.14.1',
-      '1.14.0',
-      '1.13.4',
-      '1.13.3',
-      '1.13.2',
-      '1.13.1',
-      '1.13.0',
-      '1.12.12',
-      '1.12.11',
-      '1.12.10',
-      '1.12.9',
-      '1.12.8',
-      '1.12.7',
-      '1.12.6',
-      '1.12.5',
-      '1.12.4',
-      '1.12.3',
-      '1.12.2',
-      '1.12.1',
-      '1.12.0',
-      '1.11.15',
-      '1.11.14',
-      '1.11.13',
-      '1.11.12',
-      '1.11.11',
-      '1.11.10',
-      '1.11.9',
-      '1.11.8',
-      '1.11.7',
-      '1.11.6',
-      '1.11.5',
-      '1.11.4',
-      '1.11.3',
-      '1.11.2',
-      '1.11.1',
-      '1.11.0',
-      '1.10.7',
-      '1.10.0',
-      '1.9.7',
-      '1.8.14',
-    ],
+    channels: {
+      stable: {
+        defaultVersion: '1.14.11',
+        versions: SINGBOX_STABLE_VERSIONS,
+      },
+      testing: {
+        defaultVersion: '1.15.0-beta.6',
+        minorPrefix: '1.15.',
+        versions: SINGBOX_TESTING_VERSIONS,
+      },
+    },
+    knownVersions: SINGBOX_STABLE_VERSIONS,
   },
   {
     id: 'mihomo',
     label: 'Mihomo',
     defaultFormat: 'yaml',
-    defaultVersion: '1.19.12',
+    defaultChannel: 'stable',
+    supportedChannels: ['stable'],
+    minSupportedVersion: '1.19.0',
+    testingMinorPrefix: '',
+    defaultVersion: '1.19.36',
     importSupported: true,
     githubRepo: 'MetaCubeX/mihomo',
-    knownVersions: [
-      '1.19.14',
-      '1.19.13',
-      '1.19.12',
-      '1.19.11',
-      '1.19.10',
-      '1.19.9',
-      '1.19.8',
-      '1.19.7',
-      '1.19.6',
-      '1.19.5',
-      '1.19.4',
-      '1.19.3',
-      '1.19.2',
-      '1.19.1',
-      '1.19.0',
-      '1.18.10',
-      '1.18.9',
-      '1.18.8',
-      '1.18.7',
-      '1.18.6',
-      '1.18.5',
-      '1.18.4',
-      '1.18.3',
-      '1.18.2',
-      '1.18.1',
-      '1.18.0',
-      '1.17.0',
-    ],
+    channels: {
+      stable: {
+        defaultVersion: '1.19.36',
+        versions: MIHOMO_STABLE_VERSIONS,
+      },
+    },
+    knownVersions: MIHOMO_STABLE_VERSIONS,
   },
 ];
 
 export function getTargetPlatform(id) {
   return TARGET_PLATFORMS.find((p) => p.id === id) || null;
+}
+
+export function getPlatformChannels(targetId) {
+  const platform = getTargetPlatform(targetId);
+  return platform?.supportedChannels ? [...platform.supportedChannels] : ['stable'];
+}
+
+export function getPlatformVersions(targetId, channel = 'stable') {
+  const platform = getTargetPlatform(targetId);
+  if (!platform) return [];
+  if (channel === 'all') {
+    const testing = platform.channels?.testing?.versions || [];
+    const stable = platform.channels?.stable?.versions || platform.knownVersions || [];
+    return [...testing, ...stable];
+  }
+  const ch = platform.channels?.[channel];
+  if (ch && Array.isArray(ch.versions)) return [...ch.versions];
+  return [...(platform.knownVersions || [])];
+}
+
+export function getPlatformDefaultVersion(targetId, channel = 'stable') {
+  const platform = getTargetPlatform(targetId);
+  if (!platform) return '';
+  return platform.channels?.[channel]?.defaultVersion || platform.defaultVersion || '';
+}
+
+/**
+ * Classify a version string into `'stable'`, `'testing'`, or `null` (unsupported / too old / legacy prerelease).
+ */
+export function classifyPlatformVersionChannel(targetId, rawVersion) {
+  const platform = getTargetPlatform(targetId);
+  if (!platform) return null;
+  const cleaned = String(rawVersion || '').trim().replace(/^v/i, '');
+  const parsed = parseSemver(cleaned);
+  if (!parsed.full) return null;
+
+  if (platform.minSupportedVersion && compareVersions(parsed, platform.minSupportedVersion) < 0) {
+    return null;
+  }
+
+  if (parsed.prerelease) {
+    if (!platform.supportedChannels.includes('testing') || !platform.testingMinorPrefix) {
+      return null;
+    }
+    return parsed.full.startsWith(platform.testingMinorPrefix) ? 'testing' : null;
+  }
+
+  return 'stable';
+}
+
+export function isSupportedPlatformVersion(targetId, rawVersion) {
+  return classifyPlatformVersionChannel(targetId, rawVersion) !== null;
 }
 
 export function isValidTargetPlatformId(id) {

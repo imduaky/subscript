@@ -22,7 +22,8 @@ function parseSingBox(obj) {
   const config = {
     server: obj.server || '',
     server_port: Number(obj.server_port || 0),
-    version: Number(obj.version || 3),
+    // Sing-box `option/shadowtls.go` defaults omitted `version` to 1
+    version: Number(obj.version || 1),
     password: obj.password || '',
   };
   const tls = parseSingBoxTls(obj.tls);
@@ -36,12 +37,20 @@ function parseSingBox(obj) {
   };
 }
 
-function toSingBox(node) {
+function toSingBox(node, ctx) {
   const c = node.config || {};
-  const out = { type: 'shadowtls', tag: node.name, server: c.server, server_port: Number(c.server_port), version: Number(c.version || 3) };
-  if (c.password) out.password = c.password;
-  const tls = buildSingBoxTls(c.tls);
-  if (tls) out.tls = tls;
+  const version = Number(c.version || 1);
+  const out = {
+    type: 'shadowtls',
+    tag: node.name,
+    server: c.server,
+    server_port: Number(c.server_port),
+    version,
+  };
+  // ShadowTLS v1 does not accept `password` in sing-box
+  if (version >= 2 && c.password) out.password = c.password;
+  // Sing-box requires TLS to be enabled on shadowtls outbound
+  out.tls = buildSingBoxTls(c.tls, { version: ctx?.version, forceEnabled: true });
   return out;
 }
 

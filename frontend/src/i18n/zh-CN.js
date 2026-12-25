@@ -156,6 +156,10 @@ export default {
     exportTitle: "格式转换预览 ({{count}})",
     livePreviewTitle: "实时预览",
     previewInternal: "内部对象",
+    versionChannel: "版本渠道",
+    channelStable: "稳定渠道",
+    channelTesting: "测试渠道",
+    targetVersion: "目标版本",
     nodeScriptTitle: "节点通用脚本",
     enableOverride: "应用覆写",
     privateWarning:

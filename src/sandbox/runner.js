@@ -391,11 +391,18 @@ const SANDBOX_BOOTSTRAP_CODE = `
       // Platform-specific UA parser extracted inside lib.createSingBox() / lib.createMihomo()
       const platformUa =
         target === 'sing-box' ? uaApi.parseSingBox(initOpts.ua) : uaApi.parseMihomo(initOpts.ua);
+      const requestedChannel = target === 'sing-box' && initOpts.channel === 'testing' ? 'testing' : 'stable';
+      const defaultVer =
+        target === 'sing-box'
+          ? requestedChannel === 'testing'
+            ? '1.15.0-beta.6'
+            : '1.14.11'
+          : '1.19.36';
       const resolvedVersion =
         initOpts.version ||
         (target === 'sing-box'
-          ? (platformUa.matched && platformUa.version?.full) || '1.14.1'
-          : (platformUa.isMihomoCore && platformUa.coreVersion?.full) || '1.19.12');
+          ? (platformUa.matched && platformUa.version?.full) || defaultVer
+          : (platformUa.isMihomoCore && platformUa.coreVersion?.full) || defaultVer);
       const resolvedSemver = uaApi.parseSemver(resolvedVersion);
 
       const runNodeScriptsForTarget = (inputProxies) => {

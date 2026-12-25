@@ -1,4 +1,5 @@
 import { extractUnknownFields } from '../common/merge.js';
+import { toStringList } from '../common/tls.js';
 
 const spec = {
   type: 'ssh',
@@ -16,11 +17,25 @@ const spec = {
     { key: 'private_key', type: 'multiline', grid: 12 },
     { key: 'private_key_passphrase', type: 'password', grid: 6 },
     { key: 'client_version', type: 'string', grid: 6 },
+    { key: 'host_key', type: 'string_list', grid: 6 },
+    { key: 'host_key_algorithms', type: 'string_list', grid: 6 },
   ],
 };
 
 function parseSingBox(obj) {
-  const consumed = ['type', 'tag', 'server', 'server_port', 'user', 'password', 'private_key', 'private_key_passphrase', 'client_version'];
+  const consumed = [
+    'type',
+    'tag',
+    'server',
+    'server_port',
+    'user',
+    'password',
+    'private_key',
+    'private_key_passphrase',
+    'client_version',
+    'host_key',
+    'host_key_algorithms',
+  ];
   const config = {
     server: obj.server || '',
     server_port: Number(obj.server_port || 22),
@@ -29,6 +44,8 @@ function parseSingBox(obj) {
     private_key: obj.private_key || '',
     private_key_passphrase: obj.private_key_passphrase || '',
     client_version: obj.client_version || '',
+    host_key: toStringList(obj.host_key),
+    host_key_algorithms: toStringList(obj.host_key_algorithms),
   };
   const unknown = extractUnknownFields(obj, consumed);
   return {
@@ -40,14 +57,28 @@ function parseSingBox(obj) {
 }
 
 function parseMihomo(obj) {
-  const consumed = ['name', 'type', 'server', 'port', 'username', 'password', 'private-key', 'private-key-passphrase'];
+  const consumed = [
+    'name',
+    'type',
+    'server',
+    'port',
+    'username',
+    'password',
+    'private-key',
+    'private-key-passphrase',
+    'private_key_passphrase',
+    'host-key',
+    'host-key-algorithms',
+  ];
   const config = {
     server: obj.server || '',
     server_port: Number(obj.port || 22),
     user: obj.username || 'root',
     password: obj.password || '',
     private_key: obj['private-key'] || '',
-    private_key_passphrase: obj['private-key-passphrase'] || '',
+    private_key_passphrase: obj['private-key-passphrase'] || obj.private_key_passphrase || '',
+    host_key: toStringList(obj['host-key']),
+    host_key_algorithms: toStringList(obj['host-key-algorithms']),
   };
   const unknown = extractUnknownFields(obj, consumed);
   return {
@@ -66,6 +97,10 @@ function toSingBox(node) {
   if (c.private_key) out.private_key = c.private_key;
   if (c.private_key_passphrase) out.private_key_passphrase = c.private_key_passphrase;
   if (c.client_version) out.client_version = c.client_version;
+  const hostKey = toStringList(c.host_key);
+  if (hostKey.length > 0) out.host_key = hostKey;
+  const hostKeyAlgs = toStringList(c.host_key_algorithms);
+  if (hostKeyAlgs.length > 0) out.host_key_algorithms = hostKeyAlgs;
   return out;
 }
 
@@ -75,6 +110,10 @@ function toMihomo(node) {
   if (c.password) out.password = c.password;
   if (c.private_key) out['private-key'] = c.private_key;
   if (c.private_key_passphrase) out['private-key-passphrase'] = c.private_key_passphrase;
+  const hostKey = toStringList(c.host_key);
+  if (hostKey.length > 0) out['host-key'] = hostKey;
+  const hostKeyAlgs = toStringList(c.host_key_algorithms);
+  if (hostKeyAlgs.length > 0) out['host-key-algorithms'] = hostKeyAlgs;
   return out;
 }
 

@@ -14,7 +14,7 @@ import {
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import {
-  TARGET_PLATFORMS,
+  getPlatformVersions,
   compareVersions,
   parseMihomoUa,
   parseSingBoxUa,
@@ -34,10 +34,8 @@ const SINGBOX_CLIENTS = [
 const UA_LANGUAGES = ['zh-Hans-CN', 'zh-Hant-TW', 'en-US', 'ru-RU', 'fa-IR'];
 const FLCLASH_PLATFORMS = ['android', 'windows', 'macos', 'linux'];
 
-const SINGBOX_VERSIONS =
-  TARGET_PLATFORMS.find((p) => p.id === 'sing-box')?.knownVersions || ['1.14.1'];
-const MIHOMO_VERSIONS =
-  TARGET_PLATFORMS.find((p) => p.id === 'mihomo')?.knownVersions || ['1.19.12'];
+const SINGBOX_VERSIONS = getPlatformVersions('sing-box', 'all');
+const MIHOMO_VERSIONS = getPlatformVersions('mihomo', 'stable');
 
 export function parseUaToState(rawUa) {
   const raw = String(rawUa || '').trim();

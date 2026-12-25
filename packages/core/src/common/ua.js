@@ -97,8 +97,21 @@ export function compareVersions(a, b) {
   // Stable release > prerelease of same x.y.z
   if (!pa.prerelease && pb.prerelease) return 1;
   if (pa.prerelease && !pb.prerelease) return -1;
-  if (pa.alphaVersion !== pb.alphaVersion) {
-    return pa.alphaVersion < pb.alphaVersion ? -1 : 1;
+  if (pa.prerelease && pb.prerelease && pa.prerelease !== pb.prerelease) {
+    const aParts = pa.prerelease.split('.');
+    const bParts = pb.prerelease.split('.');
+    const maxLen = Math.max(aParts.length, bParts.length);
+    for (let i = 0; i < maxLen; i += 1) {
+      if (aParts[i] === undefined) return -1;
+      if (bParts[i] === undefined) return 1;
+      const aNum = /^\d+$/.test(aParts[i]) ? Number(aParts[i]) : null;
+      const bNum = /^\d+$/.test(bParts[i]) ? Number(bParts[i]) : null;
+      if (aNum !== null && bNum !== null) {
+        if (aNum !== bNum) return aNum < bNum ? -1 : 1;
+      } else if (aParts[i] !== bParts[i]) {
+        return aParts[i] < bParts[i] ? -1 : 1;
+      }
+    }
   }
   return 0;
 }

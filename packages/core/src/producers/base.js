@@ -3,6 +3,7 @@
  */
 
 import { detectCycles } from '../cycle.js';
+import { parseSemver } from '../common/ua.js';
 
 export function normalizeProduceOptions(enableOrOpts, legacyOpts = {}) {
   if (typeof enableOrOpts === 'boolean') {
@@ -40,6 +41,7 @@ export function buildProducerContext({ target, version, nodes, opts }) {
   return {
     target,
     version,
+    semver: parseSemver(version),
     enableOverride: Boolean(opts.enableOverride),
     nodesById,
     nodesByName,

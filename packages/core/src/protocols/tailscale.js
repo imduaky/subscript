@@ -1,4 +1,5 @@
 import { extractUnknownFields } from '../common/merge.js';
+import { compareVersions } from '../common/ua.js';
 
 const spec = {
   type: 'tailscale',
@@ -38,7 +39,39 @@ function parseSingBox(obj) {
   };
 }
 
-function toSingBox(node) {
+function parseMihomo(obj) {
+  const consumed = [
+    'name',
+    'type',
+    'hostname',
+    'auth-key',
+    'control-url',
+    'ephemeral',
+    'accept-routes',
+    'exit-node',
+    'udp',
+  ];
+  const config = {
+    auth_key: obj['auth-key'] || '',
+    control_url: obj['control-url'] || '',
+    hostname: obj.hostname || '',
+    ephemeral: Boolean(obj.ephemeral),
+    // Mihomo defaults `accept-routes` to `true` when omitted
+    accept_routes: obj['accept-routes'] !== undefined ? Boolean(obj['accept-routes']) : true,
+    exit_node: obj['exit-node'] || '',
+  };
+  const unknown = extractUnknownFields(obj, consumed);
+  return {
+    name: obj.name || 'Tailscale',
+    type: 'tailscale',
+    config,
+    anonymousOverrides: unknown ? { mihomo: { format: 'json', content: unknown } } : {},
+  };
+}
+
+function toSingBox(node, ctx) {
+  // Sing-box `tailscale` endpoint was added in 1.12.0
+  if (ctx?.version && compareVersions(ctx.version, '1.12.0') < 0) return null;
   const c = node.config || {};
   const out = { type: 'tailscale', tag: node.name };
   if (c.auth_key) out.auth_key = c.auth_key;
@@ -50,4 +83,23 @@ function toSingBox(node) {
   return out;
 }
 
-export default { type: 'tailscale', spec, parseSingBox, toSingBox, toMihomo: () => null };
+function toMihomo(node, ctx) {
+  // Mihomo `tailscale` outbound was added in v1.19.25
+  if (ctx?.version && compareVersions(ctx.version, '1.19.25') < 0) return null;
+  const c = node.config || {};
+  const out = {
+    name: node.name,
+    type: 'tailscale',
+    // Explicitly emit `accept-routes` because Mihomo defaults it to `true` while canonical defaults to `false`
+    'accept-routes': Boolean(c.accept_routes),
+    udp: true,
+  };
+  if (c.hostname) out.hostname = c.hostname;
+  if (c.auth_key) out['auth-key'] = c.auth_key;
+  if (c.control_url) out['control-url'] = c.control_url;
+  if (c.ephemeral) out.ephemeral = true;
+  if (c.exit_node) out['exit-node'] = c.exit_node;
+  return out;
+}
+
+export default { type: 'tailscale', spec, parseSingBox, parseMihomo, toSingBox, toMihomo };

@@ -33,6 +33,7 @@ import {
   SUPPORTED_NODE_TYPES,
   TARGET_PLATFORMS,
   TRANSPORT_TYPES,
+  getPlatformDefaultVersion,
   validateAndNormalizeNode,
 } from '@subscript/core';
 import { useApp } from '../context/AppContext.jsx';
@@ -94,6 +95,8 @@ export default function NodeFormDialog({
 
   const [openPanels, setOpenPanels] = useState([]);
   const [previewTarget, setPreviewTarget] = useState('internal');
+  const [previewChannel, setPreviewChannel] = useState('stable');
+  const [previewVersion, setPreviewVersion] = useState('');
   const [previewEnableOverride, setPreviewEnableOverride] = useState(true);
 
   const [addingOverrideTarget, setAddingOverrideTarget] = useState(
@@ -354,6 +357,8 @@ export default function NodeFormDialog({
     return buildConversionPreview({
       nodes: previewNodes,
       target: previewTarget,
+      channel: previewChannel,
+      version: previewVersion,
       enableOverride: previewEnableOverride,
       groups: allGroups,
       overrides: allOverrides,
@@ -367,6 +372,8 @@ export default function NodeFormDialog({
     allOverrides,
     allOverridePipelines,
     previewTarget,
+    previewChannel,
+    previewVersion,
     previewEnableOverride,
   ]);
 
@@ -401,7 +408,20 @@ export default function NodeFormDialog({
     updateConfig,
     updateTls,
     previewTarget,
-    setPreviewTarget,
+    setPreviewTarget: (nextTarget) => {
+      setPreviewTarget(nextTarget);
+      setPreviewChannel('stable');
+      setPreviewVersion(
+        nextTarget === 'internal' ? '' : getPlatformDefaultVersion(nextTarget, 'stable'),
+      );
+    },
+    previewChannel,
+    setPreviewChannel: (nextCh) => {
+      setPreviewChannel(nextCh);
+      setPreviewVersion(getPlatformDefaultVersion(previewTarget, nextCh));
+    },
+    previewVersion,
+    setPreviewVersion,
     previewEnableOverride,
     setPreviewEnableOverride,
     livePreview,
