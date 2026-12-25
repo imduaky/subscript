@@ -33,6 +33,23 @@ function validateUniqueAccessibleNodeIds(rawIds, accessibleNodes) {
   return { valid: true, nodeIds: uniqueNodeIds };
 }
 
+function validateUniqueAccessibleSubscriptionIds(rawIds, accessibleSources) {
+  const accessibleIds = new Set(accessibleSources.map((s) => s.id));
+  const uniqueIds = [];
+  for (const id of rawIds || []) {
+    const sid = String(id || '').trim();
+    if (!sid) continue;
+    if (!accessibleIds.has(sid)) {
+      return {
+        valid: false,
+        error: `Invalid or inaccessible subscription source ID "${sid}".`,
+      };
+    }
+    if (!uniqueIds.includes(sid)) uniqueIds.push(sid);
+  }
+  return { valid: true, subscriptionIds: uniqueIds };
+}
+
 export function registerGroupRoutes(app, { db, auth }) {
   app.get('/api/groups', { preHandler: auth.requireAuth }, async (request) => {
     const groups = db.listAccessibleGroups(request.user).map((g) => ({
@@ -46,6 +63,7 @@ export function registerGroupRoutes(app, { db, auth }) {
     const {
       name,
       nodeIds = [],
+      subscriptionIds = [],
       labelSelector = '',
       overrides = {},
       scriptBinding = { mode: 'none' },
@@ -59,10 +77,17 @@ export function registerGroupRoutes(app, { db, auth }) {
     if (!Array.isArray(nodeIds)) {
       return reply.code(400).send({ error: 'nodeIds must be an array of single-node IDs' });
     }
+    if (!Array.isArray(subscriptionIds)) {
+      return reply.code(400).send({ error: 'subscriptionIds must be an array of subscription source IDs' });
+    }
 
     const accessibleNodes = db.listAccessibleNodes(request.user);
     const idRes = validateUniqueAccessibleNodeIds(nodeIds, accessibleNodes);
     if (!idRes.valid) return reply.code(400).send({ error: idRes.error });
+
+    const accessibleSources = db.listAccessibleSubscriptionSources(request.user);
+    const subIdRes = validateUniqueAccessibleSubscriptionIds(subscriptionIds, accessibleSources);
+    if (!subIdRes.valid) return reply.code(400).send({ error: subIdRes.error });
 
     const ownerId = resolveOwnerId(request.user, scope);
     const id = crypto.randomUUID();
@@ -71,8 +96,8 @@ export function registerGroupRoutes(app, { db, auth }) {
 
     db.raw
       .prepare(
-        `INSERT INTO node_groups (id, owner_id, name, labels_json, node_ids_json, label_selector, overrides_json, script_binding_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO node_groups (id, owner_id, name, labels_json, node_ids_json, subscription_ids_json, label_selector, overrides_json, script_binding_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -80,6 +105,7 @@ export function registerGroupRoutes(app, { db, auth }) {
         cleanName,
         JSON.stringify(labelRes.labels),
         JSON.stringify(idRes.nodeIds),
+        JSON.stringify(subIdRes.subscriptionIds),
         String(labelSelector || '').trim(),
         JSON.stringify(normalizeGroupOverrides(overrides)),
         JSON.stringify(cleanBinding),
@@ -101,7 +127,8 @@ export function registerGroupRoutes(app, { db, auth }) {
       return reply.code(403).send({ error: 'Not allowed to modify this group' });
     }
 
-    const { name, nodeIds, labelSelector, overrides, scriptBinding, labels } = request.body || {};
+    const { name, nodeIds, subscriptionIds, labelSelector, overrides, scriptBinding, labels } =
+      request.body || {};
     const cleanName = String(name ?? row.name).trim();
     if (!cleanName) return reply.code(400).send({ error: 'Group name is required' });
     const labelRes = resolveOptionalLabels(labels, row.labels_json);
@@ -111,6 +138,13 @@ export function registerGroupRoutes(app, { db, auth }) {
     const rawIds = Array.isArray(nodeIds) ? nodeIds : JSON.parse(row.node_ids_json || '[]');
     const idRes = validateUniqueAccessibleNodeIds(rawIds, accessibleNodes);
     if (!idRes.valid) return reply.code(400).send({ error: idRes.error });
+
+    const accessibleSources = db.listAccessibleSubscriptionSources(request.user);
+    const rawSubIds = Array.isArray(subscriptionIds)
+      ? subscriptionIds
+      : JSON.parse(row.subscription_ids_json || '[]');
+    const subIdRes = validateUniqueAccessibleSubscriptionIds(rawSubIds, accessibleSources);
+    if (!subIdRes.valid) return reply.code(400).send({ error: subIdRes.error });
 
     const nextSelector =
       labelSelector !== undefined ? String(labelSelector).trim() : row.label_selector || '';
@@ -127,10 +161,20 @@ export function registerGroupRoutes(app, { db, auth }) {
     db.raw
       .prepare(
         `UPDATE node_groups
-         SET name = ?, labels_json = ?, node_ids_json = ?, label_selector = ?, overrides_json = ?, script_binding_json = ?, updated_at = ?
+         SET name = ?, labels_json = ?, node_ids_json = ?, subscription_ids_json = ?, label_selector = ?, overrides_json = ?, script_binding_json = ?, updated_at = ?
          WHERE id = ?`,
       )
-      .run(cleanName, nextLabels, JSON.stringify(idRes.nodeIds), nextSelector, nextOverrides, nextBinding, Date.now(), row.id);
+      .run(
+        cleanName,
+        nextLabels,
+        JSON.stringify(idRes.nodeIds),
+        JSON.stringify(subIdRes.subscriptionIds),
+        nextSelector,
+        nextOverrides,
+        nextBinding,
+        Date.now(),
+        row.id,
+      );
 
     const updated = db.raw.prepare(`SELECT * FROM node_groups WHERE id = ?`).get(row.id);
     const hydrated = db.hydrateGroup(updated, accessibleNodes);

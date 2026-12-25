@@ -19,7 +19,7 @@ description: End-user scripting API specification for SubScript (chained respons
 
 ## 2. Partitioned Script Library & Execution Contracts
 
-Scripts in the Script Library are partitioned into three explicit types (`scriptType`):
+Scripts in the Script Library are partitioned into four explicit types (`scriptType`):
 
 ### A. Request Script (`scriptType: 'request'`) — Nix `options` (`configure`) + `config` (`produce`)
 ```js
@@ -103,4 +103,17 @@ export default function (node, { lib, targetPlatform, version, labels, secret, l
 ## 6. Utilities, Fetchers & Typed Pipelines
 
 - `lib.uuid()`, `lib.yaml.dump/load`, `lib.base64.encode/decode`, `lib.merge/deepMerge`, `lib.parseNodes`, `lib.detectCycles`, `lib.createGithubFetcher`, `lib.createHttpFetcher` (mandatory `.trust()`), `lib.createCache`, `lib.evalScript` (plus top-level `secret.get` / `user.id` / `logger`, with `lib.secret.get` / `lib.user.id` aliases preserved for backward compatibility).
-- **4 Mutually Exclusive Pipeline Kinds**: `'request'`, `'node_group'`, `'node'`, `'override'` — named Pipelines strictly reject anonymous resources and cross-type steps.
+### D. Subscribe Script (`scriptType: 'subscribe'`)
+Follows `docs/examples/subscribe/mihomo.js` & `docs/examples/subscribe/sing-box.js`:
+```js
+export default async function (content, { lib, platform, format, response, subscription, request, ua, user, secret, logger }) {
+  // Executed on-demand during subscription requests/previews with per-source encrypted cache (`cacheEnabled`, `cacheTtl`).
+  // `response` holds the upstream HTTP fetch response (`{ status, statusText, ok, url, headers, fetchedAt }`) or `null` for manual input.
+  const cfg = lib.yaml.safeLoad(content);
+  const nodes = lib.createMihomo().parse([...(cfg?.proxies || [])]);
+  return nodes;
+}
+```
+- `lib.yaml.safeLoad` and `lib.createMihomo().parse(...)` / `lib.createSingBox().parse(...)` return internal canonical nodes with `nodeMeta: { id, label: {}, isPrivate, subscriptionId?, subscriptionName? }`.
+- When no subscribe script is attached (`mode: 'none'`), SubScript parses the raw content automatically using the source's pinned format (`mihomo` | `sing-box` | `uri` | `internal`).
+- **5 Mutually Exclusive Pipeline Kinds**: `'request'`, `'node_group'`, `'node'`, `'override'`, `'subscribe'` — named Pipelines strictly reject anonymous resources and cross-type steps.

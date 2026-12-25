@@ -20,6 +20,7 @@ import yaml from 'js-yaml';
 import {
   attachNodeMeta,
   toInternalNode,
+  validateAndNormalizeNode,
   createSingBoxProducer,
   createMihomoProducer,
   collectOrderedOverrideSpecsForNode,
@@ -36,6 +37,9 @@ import {
   compareVersions,
   matchesVersionRange,
   parseImportText,
+  parseInternalNode,
+  parseSingBoxNodes,
+  parseMihomoNodes,
   detectCycles,
   deepMerge,
 } from '@subscript/core';
@@ -363,6 +367,9 @@ const SANDBOX_BOOTSTRAP_CODE = `
       dump(data, opts = {}) {
         return __callSync('yamlDump', JSON.stringify(data), JSON.stringify(opts || {}));
       },
+      safeLoad(str) {
+        return JSON.parse(__callSync('yamlLoad', String(str || '')));
+      },
       load(str) {
         return JSON.parse(__callSync('yamlLoad', String(str || '')));
       },
@@ -471,6 +478,10 @@ const SANDBOX_BOOTSTRAP_CODE = `
         parseUa(uaStr) {
           const targetRaw = uaStr !== undefined ? String(uaStr) : String(initOpts.ua || '');
           return target === 'sing-box' ? uaApi.parseSingBox(targetRaw) : uaApi.parseMihomo(targetRaw);
+        },
+        parse(rawInput) {
+          const payload = typeof rawInput === 'string' ? rawInput : JSON.stringify(rawInput ?? []);
+          return JSON.parse(__callSync('parsePlatformNodes', target, payload));
         },
         produce(proxies, enableOrOpts = {}, legacyOpts = {}) {
           return runPlan(proxies, normalizeOpts(enableOrOpts, legacyOpts), false);
@@ -673,6 +684,110 @@ const SANDBOX_BOOTSTRAP_CODE = `
     }
     return JSON.stringify({ nodes: filtered });
   };
+
+  /**
+   * Run a Subscribe script (docs/examples/subscribe/{mihomo,sing-box}.js convention):
+   *   export default async function (content, { lib, platform, format, response, subscription, request, ua, user, secret, logger }) { ... }
+   */
+  globalThis.__runSubscribeScript = async function __runSubscribeScript(code, inputJson) {
+    const input = JSON.parse(inputJson || '{}');
+    const reqHeadersLower = {};
+    for (const [k, v] of Object.entries(input.request?.headers || {})) {
+      reqHeadersLower[k.toLowerCase()] = v;
+    }
+    const requestUa = String(reqHeadersLower['user-agent'] || '');
+    const { lib, uaApi, user, secret, logger } = buildRuntimeContext(input, requestUa);
+    const parsedUa = uaApi.parse(requestUa);
+    const enrichedRequest = {
+      ...(input.request || { query: {}, headers: {} }),
+      userAgent: requestUa,
+      ua: parsedUa,
+    };
+
+    const fn = compileDefaultExportFn(
+      code,
+      'Subscribe script must export a default function: export default function(content, { lib, platform, response }) {}',
+    );
+    const primaryInput = input.inputPayload !== undefined ? input.inputPayload : String(input.content || '');
+    const res = await fn(primaryInput, {
+      lib,
+      platform: String(input.platform || ''),
+      format: String(input.platform || ''),
+      response: input.response ?? null,
+      subscription: input.subscription || {},
+      request: enrichedRequest,
+      ua: parsedUa,
+      user,
+      secret,
+      logger,
+    });
+
+    if (res === null) return JSON.stringify({ kind: 'nodes', nodes: [] });
+    if (res === undefined) return JSON.stringify({ kind: 'undefined' });
+    if (typeof res === 'string') return JSON.stringify({ kind: 'string', text: res });
+    if (Array.isArray(res)) {
+      const cleaned = res.filter((item) => item && typeof item === 'object');
+      return JSON.stringify({ kind: 'nodes', nodes: cleaned });
+    }
+    if (typeof res === 'object' && Array.isArray(res.nodes)) {
+      const cleaned = res.nodes.filter((item) => item && typeof item === 'object');
+      return JSON.stringify({ kind: 'nodes', nodes: cleaned });
+    }
+    throw new Error('Subscribe script must return an array of internal nodes, undefined, or null');
+  };
+
+  /**
+   * Run a single-node script directly for live preview in the Anonymous Script Workspace.
+   */
+  globalThis.__runSingleNodeScriptPreview = async function __runSingleNodeScriptPreview(code, inputJson) {
+    const input = JSON.parse(inputJson || '{}');
+    const { lib, secret, logger } = buildRuntimeContext(input, '');
+    const fn = compileDefaultExportFn(
+      code,
+      'Node script must export a default function: export default function(node, ctx) {}',
+    );
+    const current = JSON.parse(JSON.stringify(input.node || {}));
+    const targetPlatform = String(input.targetPlatform || 'sing-box');
+    const version = String(input.version || '');
+    const next = await fn(current, {
+      lib,
+      secret,
+      logger,
+      targetPlatform,
+      target: targetPlatform,
+      version,
+      labels: current?.nodeMeta?.label || current?.labels || {},
+    });
+    if (next === null) return JSON.stringify({ excluded: true, node: null });
+    if (next === undefined) return JSON.stringify({ excluded: false, node: current });
+    if (typeof next !== 'object' || Array.isArray(next)) {
+      throw new Error('Node script must return a plain object, undefined, or null');
+    }
+    return JSON.stringify({ excluded: false, node: next });
+  };
+  /**
+   * Run a JS override directly for live preview in the full-workspace Code Editor.
+   */
+  globalThis.__runOverrideScriptPreview = async function __runOverrideScriptPreview(code, inputJson) {
+    const input = JSON.parse(inputJson || '{}');
+    const { lib, secret, logger } = buildRuntimeContext(input, '');
+    const immutableRaw = deepFreeze(JSON.parse(JSON.stringify(input.rawNode || {})));
+    const targetPlatform = String(input.targetPlatform || 'sing-box');
+    const version = String(input.version || '');
+    const out = runJsOverrideInSandbox(code, input.baseNode || {}, {
+      rawNode: immutableRaw,
+      lib,
+      secret,
+      logger,
+      targetPlatform,
+      target: targetPlatform,
+      version,
+      labels: immutableRaw?.nodeMeta?.label || {},
+    });
+    if (out === null) return JSON.stringify({ excluded: true, node: null });
+    if (out && typeof out === 'object') delete out.nodeMeta;
+    return JSON.stringify({ excluded: false, node: out });
+  };
 })();
 `;
 
@@ -825,6 +940,20 @@ async function attachPureLibHostBridges(jail, groups = []) {
     new ivm.Callback((text, optsJson) =>
       JSON.stringify(parseImportText(text, JSON.parse(optsJson || '{}'))),
     ),
+  );
+  await jail.set(
+    '__host_parsePlatformNodes',
+    new ivm.Callback((target, rawJsonOrStr) => {
+      let parsedInput = rawJsonOrStr;
+      try {
+        parsedInput = JSON.parse(rawJsonOrStr);
+      } catch {
+        // Keep raw string for YAML/JSON string inputs
+      }
+      const parsed =
+        target === 'sing-box' ? parseSingBoxNodes(parsedInput) : parseMihomoNodes(parsedInput);
+      return JSON.stringify(parsed);
+    }),
   );
   await jail.set(
     '__host_detectCycles',
@@ -1214,6 +1343,407 @@ export async function executeNodeGroupPipeline({
   return currentNodes;
 }
 
+/**
+ * Normalize internal node objects returned from a subscription source's built-in parser
+ * or custom `subscribe` script into DB-compatible canonical node records with deterministic IDs.
+ */
+function normalizeSubscriptionOutputNodes(rawList, source) {
+  const nodes = [];
+  const warnings = [];
+  const sourceLabels = normalizeLabels(source?.labels || {});
+
+  (rawList || []).forEach((item, idx) => {
+    if (!item || typeof item !== 'object') return;
+    const candidate = parseInternalNode(item);
+    if (!candidate) return;
+
+    // Coerce script-assigned label values to strings so K8s label validator handles accidental primitives gracefully
+    const rawItemLabels = {};
+    for (const [k, v] of Object.entries(candidate.labels || {})) {
+      if (v === undefined || v === null) continue;
+      rawItemLabels[String(k)] = String(v);
+    }
+    candidate.labels = { ...sourceLabels, ...rawItemLabels };
+
+    const res = validateAndNormalizeNode(candidate);
+    if (!res.valid) {
+      warnings.push(`${candidate.name || `Node#${idx + 1}`}: ${res.errors.join('; ')}`);
+      return;
+    }
+
+    const existingId = item.nodeMeta?.id || item.id;
+    const stableId = existingId ? String(existingId) : `sub:${source?.id || 'draft'}:${idx}`;
+    nodes.push({
+      ...res.node,
+      id: stableId,
+      ownerId: source?.ownerId ?? null,
+      isPrivate: Boolean(source?.isPrivate ?? source?.ownerId !== null),
+      subscriptionId: source?.id || 'draft',
+      subscriptionName: source?.name || '',
+    });
+  });
+
+  return { nodes, warnings };
+}
+
+function resolveRequestUaCacheKey(request) {
+  const headers = request?.headers || {};
+  let rawUa = '';
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === 'user-agent') {
+      rawUa = String(v || '');
+      break;
+    }
+  }
+  if (!rawUa) return 'default';
+  const sb = parseSingBoxUa(rawUa);
+  if (sb.matched && sb.version?.full) return `sb:${sb.version.full}`;
+  const mh = parseMihomoUa(rawUa);
+  if (mh.matched && (mh.coreVersion?.full || mh.version?.full)) {
+    return `mh:${mh.coreVersion?.full || mh.version?.full}`;
+  }
+  return crypto.createHash('sha256').update(rawUa).digest('hex').slice(0, 10);
+}
+
+/**
+ * Resolve internal canonical nodes from a single upstream Subscription Source (`subscription_sources`).
+ * - Triggered on-demand (request time or live preview) and cached per-source when `cacheEnabled` is true.
+ * - Passes the original HTTP fetch `response` metadata (or `null` when content was manually input)
+ *   plus full execution context (`lib`, `platform`, `format`, `response`, `subscription`, `request`, `ua`, `user`, `secret`, `logger`).
+ * - Falls back to built-in `@subscript/core` parsing when no subscribe script is configured.
+ */
+export async function executeSubscriptionSource({
+  source,
+  user,
+  db,
+  request = { query: {}, headers: {} },
+  audit = null,
+  options = {},
+}) {
+  const rawContent = String(source?.rawContent || '');
+  if (!rawContent.trim()) {
+    return { nodes: [], warnings: [], fromCache: false };
+  }
+
+  const pipe = db.synthesizeExecutablePipeline(source.scriptBinding, {
+    kind: 'subscribe',
+    user,
+    ownerId: source.ownerId ?? null,
+    namePrefix: `sub:${source.name || source.id || 'draft'}`,
+  });
+  const scriptSteps = pipe ? db.resolvePipelineScripts(pipe).filter((s) => s.enabled !== false) : [];
+
+  // Resolve script code first so script fingerprint accurately reflects remote/named/anonymous script edits
+  const resolvedScripts = [];
+  for (const st of scriptSteps) {
+    const code = await resolveScriptSource(st, db, options);
+    resolvedScripts.push({ ...st, code });
+  }
+
+  const scriptFingerprint =
+    resolvedScripts.length === 0
+      ? 'builtin'
+      : crypto
+          .createHash('sha256')
+          .update(resolvedScripts.map((s) => `${s.id}:${s.code}`).join('\n---\n'))
+          .digest('hex')
+          .slice(0, 12);
+
+  const contentHash =
+    source.contentHash ||
+    crypto.createHash('sha256').update(rawContent, 'utf8').digest('hex').slice(0, 16);
+  const formatKey = source.format || 'auto';
+  const uaKey = resolveRequestUaCacheKey(request);
+  const canUseCache =
+    Boolean(source.id) &&
+    source.cacheEnabled !== false &&
+    !options.bypassCache &&
+    !options.skipCache &&
+    Boolean(db?.getEncryptedCache);
+  const cacheKey = `sub_src:${source.id}:${contentHash}:${formatKey}:${scriptFingerprint}:${uaKey}`;
+
+  if (canUseCache) {
+    const cached = db.getEncryptedCache(cacheKey);
+    if (cached && Array.isArray(cached.nodes)) {
+      return {
+        nodes: cached.nodes,
+        warnings: Array.isArray(cached.warnings) ? cached.warnings : [],
+        fromCache: true,
+      };
+    }
+  }
+
+  let normalized;
+  if (resolvedScripts.length === 0) {
+    // Built-in no-script parsing for beginner-friendly zero-code usage
+    const parsed = parseImportText(rawContent, { format: source.format || 'auto' });
+    const withMeta = (parsed.nodes || []).map((n) => toInternalNode(n));
+    const norm = normalizeSubscriptionOutputNodes(withMeta, source);
+    normalized = {
+      nodes: norm.nodes,
+      warnings: [...(parsed.warnings || []), ...norm.warnings],
+    };
+  } else {
+    const memoryLimitMb = options.memoryLimitMb || 64;
+    const timeoutMs = options.timeoutMs || 20000;
+    const fetcherFn = options.fetchImpl || safeFetchText;
+
+    let currentPayload = rawContent;
+    let outputNodes = [];
+
+    for (const script of resolvedScripts) {
+      if (audit) {
+        audit.executedScripts.push({
+          id: script.id,
+          name: script.name,
+          scriptType: 'subscribe',
+          sourceType: script.sourceType || 'inline',
+          isPrivate: Boolean(script.ownerId),
+        });
+      }
+
+      const isolate = new ivm.Isolate({ memoryLimit: memoryLimitMb });
+      try {
+        const context = await isolate.createContext();
+        await attachCommonHostBridges(context.global, {
+          user,
+          db,
+          script,
+          nodes: [],
+          groups: [],
+          overridesById: {},
+          overridePipelinesById: {},
+          audit,
+          timeoutMs,
+          fetcherFn,
+        });
+        await context.eval(SANDBOX_BOOTSTRAP_CODE);
+
+        const inputJson = JSON.stringify({
+          userId: user.id,
+          content: rawContent,
+          inputPayload: currentPayload,
+          platform: source.format || '',
+          response: source.fetchResponse ?? null,
+          subscription: {
+            id: source.id || '',
+            name: source.name || '',
+            mode: source.mode || 'manual_input',
+            format: source.format || '',
+            labels: source.labels || {},
+            lastFetchedAt: source.lastFetchedAt ?? null,
+            contentUpdatedAt: source.contentUpdatedAt ?? null,
+          },
+          request: {
+            query: request?.query || {},
+            headers: request?.headers || {},
+          },
+        });
+
+        let wallTimer;
+        const timeoutPromise = new Promise((_, reject) => {
+          wallTimer = setTimeout(() => {
+            try {
+              isolate.dispose();
+            } catch {
+              // ignore
+            }
+            reject(new Error(`Subscribe script "${script.name}" timed out after ${timeoutMs}ms`));
+          }, timeoutMs);
+        });
+
+        let rawOut;
+        try {
+          rawOut = await Promise.race([
+            context.evalClosure('return globalThis.__runSubscribeScript($0, $1);', [script.code, inputJson], {
+              arguments: { copy: true },
+              result: { promise: true, copy: true },
+              timeout: timeoutMs,
+            }),
+            timeoutPromise,
+          ]);
+        } finally {
+          clearTimeout(wallTimer);
+        }
+
+        const parsedOut = JSON.parse(rawOut);
+        if (parsedOut.kind === 'string') {
+          currentPayload = parsedOut.text;
+        } else if (parsedOut.kind === 'nodes') {
+          outputNodes = parsedOut.nodes || [];
+          currentPayload = outputNodes;
+        } else if (parsedOut.kind === 'undefined') {
+          // Keep currentPayload unchanged
+        }
+      } finally {
+        try {
+          if (!isolate.isDisposed) isolate.dispose();
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    if (typeof currentPayload === 'string') {
+      const parsed = parseImportText(currentPayload, { format: source.format || 'auto' });
+      const withMeta = (parsed.nodes || []).map((n) => toInternalNode(n));
+      const norm = normalizeSubscriptionOutputNodes(withMeta, source);
+      normalized = {
+        nodes: norm.nodes,
+        warnings: [...(parsed.warnings || []), ...norm.warnings],
+      };
+    } else {
+      normalized = normalizeSubscriptionOutputNodes(outputNodes, source);
+    }
+  }
+
+  if (canUseCache) {
+    const ttlMs = Math.max(10, Number(source.cacheTtl || 300)) * 1000;
+    db.setEncryptedCache(cacheKey, normalized, ttlMs);
+  }
+
+  return { ...normalized, fromCache: false };
+}
+
+/**
+ * Preview an inline single-node (`node`) script inside `isolated-vm` for the Anonymous Script Workspace.
+ */
+export async function previewNodeScript({
+  code,
+  node,
+  targetPlatform = 'sing-box',
+  version = '',
+  user,
+  db,
+  options = {},
+}) {
+  const memoryLimitMb = options.memoryLimitMb || 64;
+  const timeoutMs = options.timeoutMs || 10000;
+  const fetcherFn = options.fetchImpl || safeFetchText;
+  const audit = { enabled: true, permissions: [], accessedUrls: [], logs: [], executedScripts: [] };
+
+  const isolate = new ivm.Isolate({ memoryLimit: memoryLimitMb });
+  try {
+    const context = await isolate.createContext();
+    await attachCommonHostBridges(context.global, {
+      user,
+      db,
+      script: { id: 'preview:node', name: 'preview:node', ownerId: user.isOwner ? null : user.id },
+      nodes: [],
+      groups: [],
+      overridesById: {},
+      overridePipelinesById: {},
+      audit,
+      timeoutMs,
+      fetcherFn,
+    });
+    await context.eval(SANDBOX_BOOTSTRAP_CODE);
+
+    const inputJson = JSON.stringify({
+      userId: user.id,
+      node: toInternalNode(node),
+      targetPlatform,
+      version,
+    });
+    const rawOut = await context.evalClosure(
+      'return globalThis.__runSingleNodeScriptPreview($0, $1);',
+      [String(code || ''), inputJson],
+      {
+        arguments: { copy: true },
+        result: { promise: true, copy: true },
+        timeout: timeoutMs,
+      },
+    );
+    const parsed = JSON.parse(rawOut);
+    return { ...parsed, logs: audit.logs };
+  } finally {
+    try {
+      if (!isolate.isDisposed) isolate.dispose();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/**
+ * Preview an inline JS platform override inside `isolated-vm` on a converted node.
+ */
+export async function previewOverrideScript({
+  code,
+  node,
+  targetPlatform = 'sing-box',
+  version = '',
+  groups = [],
+  user,
+  db,
+  options = {},
+}) {
+  const producer =
+    targetPlatform === 'mihomo'
+      ? createMihomoProducer({ version: version || undefined })
+      : createSingBoxProducer({ version: version || undefined });
+  const split = producer.produceSplit([node], {
+    enableOverride: false,
+    groups,
+    allowCycleWarning: true,
+  });
+  const baseNode =
+    targetPlatform === 'mihomo'
+      ? split.proxies[0] || split['proxy-groups'][0] || null
+      : split.outbounds[0] || split.endpoints[0] || null;
+  if (!baseNode) {
+    throw new Error(`Node type "${node?.type}" cannot be converted to "${targetPlatform}"`);
+  }
+
+  const memoryLimitMb = options.memoryLimitMb || 64;
+  const timeoutMs = options.timeoutMs || 10000;
+  const fetcherFn = options.fetchImpl || safeFetchText;
+  const audit = { enabled: true, permissions: [], accessedUrls: [], logs: [], executedScripts: [] };
+
+  const isolate = new ivm.Isolate({ memoryLimit: memoryLimitMb });
+  try {
+    const context = await isolate.createContext();
+    await attachCommonHostBridges(context.global, {
+      user,
+      db,
+      script: { id: 'preview:override', name: 'preview:override', ownerId: user.isOwner ? null : user.id },
+      nodes: [],
+      groups,
+      overridesById: {},
+      overridePipelinesById: {},
+      audit,
+      timeoutMs,
+      fetcherFn,
+    });
+    await context.eval(SANDBOX_BOOTSTRAP_CODE);
+
+    const inputJson = JSON.stringify({
+      userId: user.id,
+      baseNode,
+      rawNode: toInternalNode(node),
+      targetPlatform,
+      version: producer.version,
+    });
+    const rawOut = await context.evalClosure(
+      'return globalThis.__runOverrideScriptPreview($0, $1);',
+      [String(code || ''), inputJson],
+      {
+        arguments: { copy: true },
+        result: { promise: true, copy: true },
+        timeout: timeoutMs,
+      },
+    );
+    const parsed = JSON.parse(rawOut);
+    return { ...parsed, version: producer.version, logs: audit.logs };
+  } finally {
+    try {
+      if (!isolate.isDisposed) isolate.dispose();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 async function runSingleScriptInSandbox({
   script,
   user,
@@ -1320,10 +1850,30 @@ export async function executeScriptPipeline({
       }
     : null;
 
-  const nodes = db.listAccessibleNodes(user);
+  const manualNodes = db.listAccessibleNodes(user);
   const rawGroups = db.listAccessibleGroups(user);
+  const accessibleSources = db.listAccessibleSubscriptionSources(user, { includeSecrets: true });
   const rawOverridesById = db.listAccessibleOverridesMap(user);
   const overridePipelinesById = db.listAccessibleOverridePipelinesMap(user);
+
+  // 0. Resolve accessible upstream Subscription Sources on-demand (with per-source cache control)
+  const subNodesBySourceId = new Map();
+  const allSubNodes = [];
+  for (const src of accessibleSources) {
+    if (!src.hasContent) continue;
+    const { nodes: resolvedSubNodes } = await executeSubscriptionSource({
+      source: src,
+      user,
+      db,
+      request,
+      audit,
+      options,
+    });
+    subNodesBySourceId.set(src.id, resolvedSubNodes);
+    allSubNodes.push(...resolvedSubNodes);
+  }
+
+  const nodes = [...manualNodes, ...allSubNodes];
 
   // 1. Pre-resolve per-Node cross-platform script Pipelines (`node` scripts run inside produce()
   //    with `{ lib, targetPlatform, version, labels }` BEFORE platform conversion & overrides)
@@ -1348,21 +1898,49 @@ export async function executeScriptPipeline({
     }
   }
 
-  // 2. Run per-NodeGroup filter Pipelines (docs/examples/node-group/filter.js convention)
+  // 2. Expand NodeGroup subscription references & label selectors across manual + subscription nodes,
+  //    then run per-NodeGroup filter Pipelines (docs/examples/node-group/filter.js convention)
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
   const groups = [];
   for (const g of rawGroups) {
-    const groupPipe = db.synthesizeExecutablePipeline(g.scriptBinding, {
+    const seenMemberIds = new Set();
+    const expandedMemberIds = [];
+    for (const id of g.nodeIds || []) {
+      if (nodeById.has(id) && !seenMemberIds.has(id)) {
+        seenMemberIds.add(id);
+        expandedMemberIds.push(id);
+      }
+    }
+    for (const sid of g.subscriptionIds || []) {
+      const subMembers = subNodesBySourceId.get(sid) || [];
+      for (const sn of subMembers) {
+        if (!seenMemberIds.has(sn.id)) {
+          seenMemberIds.add(sn.id);
+          expandedMemberIds.push(sn.id);
+        }
+      }
+    }
+    if (g.labelSelector) {
+      for (const sn of allSubNodes) {
+        if (!seenMemberIds.has(sn.id) && matchesLabelSelector(sn.labels, g.labelSelector)) {
+          seenMemberIds.add(sn.id);
+          expandedMemberIds.push(sn.id);
+        }
+      }
+    }
+
+    const expandedGroup = { ...g, nodeIds: expandedMemberIds };
+    const groupPipe = db.synthesizeExecutablePipeline(expandedGroup.scriptBinding, {
       kind: 'node_group',
       user,
-      ownerId: g.ownerId,
-      namePrefix: `group:${g.name}`,
+      ownerId: expandedGroup.ownerId,
+      namePrefix: `group:${expandedGroup.name}`,
     });
     if (groupPipe) {
-      const memberNodes = (g.nodeIds || []).map((id) => nodeById.get(id)).filter(Boolean);
+      const memberNodes = expandedMemberIds.map((id) => nodeById.get(id)).filter(Boolean);
       const filteredMembers = await executeNodeGroupPipeline({
         pipeline: groupPipe,
-        group: g,
+        group: expandedGroup,
         memberNodes,
         user,
         db,
@@ -1370,11 +1948,11 @@ export async function executeScriptPipeline({
         options,
       });
       groups.push({
-        ...g,
+        ...expandedGroup,
         nodeIds: filteredMembers.map((m) => m.nodeMeta?.id || m.id).filter(Boolean),
       });
     } else {
-      groups.push(g);
+      groups.push(expandedGroup);
     }
   }
 

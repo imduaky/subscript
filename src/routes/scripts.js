@@ -1,7 +1,13 @@
 import crypto from 'node:crypto';
 import { validateLabels } from '@subscript/core';
 import { SCRIPT_TYPES } from '../db/database.js';
-import { inspectScriptConfigure, executeScriptPipeline } from '../sandbox/runner.js';
+import {
+  inspectScriptConfigure,
+  executeScriptPipeline,
+  executeNodeGroupPipeline,
+  previewNodeScript,
+  previewOverrideScript,
+} from '../sandbox/runner.js';
 import { resolveScriptSource } from '../sandbox/remoteScript.js';
 import {
   isOwnerUser,
@@ -34,6 +40,7 @@ export function registerScriptRoutes(app, { db, auth, config }) {
           r.owner_id === request.user.id ||
           r.script_type === 'node_group' ||
           r.script_type === 'node' ||
+          r.script_type === 'subscribe' ||
           allowedGlobalIds.has(r.id),
       );
     }
@@ -108,6 +115,28 @@ export function registerScriptRoutes(app, { db, auth, config }) {
               configureSchema: {},
               createdAt: n.createdAt,
               updatedAt: n.updatedAt,
+            });
+          }
+        }
+      }
+      if (!typeFilter || typeFilter === 'subscribe') {
+        const sources = db.listAccessibleSubscriptionSources(request.user);
+        for (const s of sources) {
+          if (s.scriptBinding?.mode === 'anonymous' && s.scriptBinding.anonymousCode?.trim()) {
+            scripts.push({
+              id: `anon:source:script:${s.id}`,
+              name: `anon:source:${s.name}`,
+              scriptType: 'subscribe',
+              description: `Anonymous subscribe script bound to Source "${s.name}"`,
+              labels: s.labels || {},
+              sourceType: 'inline',
+              code: s.scriptBinding.anonymousCode,
+              isPrivate: s.isPrivate,
+              isAnonymous: true,
+              canEdit: false,
+              configureSchema: {},
+              createdAt: s.createdAt,
+              updatedAt: s.updatedAt,
             });
           }
         }
@@ -365,6 +394,94 @@ export function registerScriptRoutes(app, { db, auth, config }) {
       });
     } catch (err) {
       return reply.code(400).send({ error: err.message });
+    }
+  });
+
+  app.post('/api/scripts/preview-inline', { preHandler: auth.requireAuth }, async (request, reply) => {
+    const {
+      kind = 'node',
+      code = '',
+      node = null,
+      group = null,
+      nodes = [],
+      targetPlatform = 'sing-box',
+      version = '',
+    } = request.body || {};
+
+    if (!String(code || '').trim()) {
+      return reply.code(400).send({ error: 'Script code is required' });
+    }
+
+    const start = Date.now();
+    try {
+      if (kind === 'node') {
+        if (!node || typeof node !== 'object') {
+          return reply.code(400).send({ error: 'Sample node is required for node script preview' });
+        }
+        const res = await previewNodeScript({
+          code,
+          node,
+          targetPlatform,
+          version,
+          user: request.user,
+          db,
+          options: {
+            memoryLimitMb: config.sandboxMemoryLimitMb,
+            timeoutMs: Math.min(config.sandboxTimeoutMs, 10000),
+          },
+        });
+        return { ...res, durationMs: Date.now() - start };
+      }
+
+      if (kind === 'node_group') {
+        const audit = { enabled: true, permissions: [], accessedUrls: [], logs: [], executedScripts: [] };
+        const pipe = db.synthesizeExecutablePipeline(
+          { mode: 'anonymous', anonymousCode: code },
+          {
+            kind: 'node_group',
+            user: request.user,
+            ownerId: isOwnerUser(request.user) ? null : request.user.id,
+            namePrefix: 'preview-group',
+          },
+        );
+        const filtered = await executeNodeGroupPipeline({
+          pipeline: pipe,
+          group: group || { id: 'preview', name: 'Preview', labels: {} },
+          memberNodes: Array.isArray(nodes) ? nodes : [],
+          user: request.user,
+          db,
+          audit,
+          options: {
+            memoryLimitMb: config.sandboxMemoryLimitMb,
+            timeoutMs: Math.min(config.sandboxTimeoutMs, 10000),
+          },
+        });
+        return { nodes: filtered, logs: audit.logs, durationMs: Date.now() - start };
+      }
+
+      if (kind === 'override') {
+        if (!node || typeof node !== 'object') {
+          return reply.code(400).send({ error: 'Sample node is required for override preview' });
+        }
+        const res = await previewOverrideScript({
+          code,
+          node,
+          targetPlatform,
+          version,
+          groups: db.listAccessibleGroups(request.user),
+          user: request.user,
+          db,
+          options: {
+            memoryLimitMb: config.sandboxMemoryLimitMb,
+            timeoutMs: Math.min(config.sandboxTimeoutMs, 10000),
+          },
+        });
+        return { ...res, durationMs: Date.now() - start };
+      }
+
+      return reply.code(400).send({ error: `Unsupported preview kind: ${kind}` });
+    } catch (err) {
+      return reply.code(400).send({ error: err.message, durationMs: Date.now() - start });
     }
   });
 

@@ -12,6 +12,7 @@ import { getTargetPlatform } from '../platforms.js';
 import { parseSingBoxUa, parseSemver } from '../common/ua.js';
 import { applyNodeOverrides } from './applyOverride.js';
 import { normalizeProduceOptions, buildProducerContext } from './base.js';
+import { parseSingBoxNodes } from '../parser.js';
 
 const DEFAULT_SINGBOX_VERSION = getTargetPlatform('sing-box')?.defaultVersion || '1.14.1';
 
@@ -42,6 +43,10 @@ export function createSingBoxProducer(versionOrOpts = {}) {
     ua: uaInfo,
     parseUa(uaStr) {
       return parseSingBoxUa(uaStr !== undefined ? uaStr : uaInfo.raw);
+    },
+
+    parse(input) {
+      return parseSingBoxNodes(input);
     },
 
     produce(nodes, enableOrOpts = {}, legacyOpts = {}) {

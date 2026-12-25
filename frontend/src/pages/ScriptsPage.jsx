@@ -24,6 +24,7 @@ import { ScopeChip, SourceTypeChip, createLabelsColumn } from '../components/Res
 function resolveRouteScriptType(param) {
   if (param === 'node-group' || param === 'node_group') return 'node_group';
   if (param === 'node') return 'node';
+  if (param === 'subscribe') return 'subscribe';
   return 'request';
 }
 

@@ -25,6 +25,10 @@ function hydrateUserGroup(db, row) {
     .prepare(`SELECT pipeline_id FROM user_group_pipeline_grants WHERE user_group_id = ?`)
     .all(row.id)
     .map((r) => r.pipeline_id);
+  const subscriptionIds = db.raw
+    .prepare(`SELECT subscription_source_id FROM user_group_subscription_grants WHERE user_group_id = ?`)
+    .all(row.id)
+    .map((r) => r.subscription_source_id);
 
   return {
     id: row.id,
@@ -37,12 +41,17 @@ function hydrateUserGroup(db, row) {
     nodeIds,
     nodeGroupIds,
     pipelineIds,
+    subscriptionIds,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-function saveGroupRelations(db, groupId, { userIds, nodeIds, nodeGroupIds, pipelineIds }) {
+function saveGroupRelations(
+  db,
+  groupId,
+  { userIds, nodeIds, nodeGroupIds, pipelineIds, subscriptionIds },
+) {
   if (Array.isArray(userIds)) {
     db.raw.prepare(`DELETE FROM user_group_members WHERE user_group_id = ?`).run(groupId);
     const ins = db.raw.prepare(
@@ -90,6 +99,21 @@ function saveGroupRelations(db, groupId, { userIds, nodeIds, nodeGroupIds, pipel
       if (exists) ins.run(groupId, pid);
     }
   }
+
+  if (Array.isArray(subscriptionIds)) {
+    db.raw
+      .prepare(`DELETE FROM user_group_subscription_grants WHERE user_group_id = ?`)
+      .run(groupId);
+    const ins = db.raw.prepare(
+      `INSERT OR IGNORE INTO user_group_subscription_grants (user_group_id, subscription_source_id) VALUES (?, ?)`,
+    );
+    for (const sid of subscriptionIds) {
+      const exists = db.raw
+        .prepare(`SELECT id FROM subscription_sources WHERE id = ? AND owner_id IS NULL`)
+        .get(sid);
+      if (exists) ins.run(groupId, sid);
+    }
+  }
 }
 
 export function registerUserGroupRoutes(app, { db, auth }) {
@@ -110,6 +134,7 @@ export function registerUserGroupRoutes(app, { db, auth }) {
       nodeIds = [],
       nodeGroupIds = [],
       pipelineIds = [],
+      subscriptionIds = [],
     } = request.body || {};
     const cleanName = String(name || '').trim();
     if (!cleanName) return reply.code(400).send({ error: 'UserGroup name is required' });
@@ -137,7 +162,7 @@ export function registerUserGroupRoutes(app, { db, auth }) {
         now,
       );
 
-    saveGroupRelations(db, id, { userIds, nodeIds, nodeGroupIds, pipelineIds });
+    saveGroupRelations(db, id, { userIds, nodeIds, nodeGroupIds, pipelineIds, subscriptionIds });
     const row = db.raw.prepare(`SELECT * FROM user_groups WHERE id = ?`).get(id);
     return reply.code(201).send({ userGroup: hydrateUserGroup(db, row) });
   });
@@ -146,8 +171,17 @@ export function registerUserGroupRoutes(app, { db, auth }) {
     const row = db.raw.prepare(`SELECT * FROM user_groups WHERE id = ?`).get(request.params.id);
     if (!row) return reply.code(404).send({ error: 'UserGroup not found' });
 
-    const { name, description, labels, nodeLabelSelector, userIds, nodeIds, nodeGroupIds, pipelineIds } =
-      request.body || {};
+    const {
+      name,
+      description,
+      labels,
+      nodeLabelSelector,
+      userIds,
+      nodeIds,
+      nodeGroupIds,
+      pipelineIds,
+      subscriptionIds,
+    } = request.body || {};
 
     const labelRes = resolveOptionalLabels(labels, row.labels_json);
     if (!labelRes.valid) return reply.code(400).send({ error: labelRes.error });
@@ -177,7 +211,7 @@ export function registerUserGroupRoutes(app, { db, auth }) {
       )
       .run(cleanName, cleanDesc, nextLabels, cleanSelector, Date.now(), row.id);
 
-    saveGroupRelations(db, row.id, { userIds, nodeIds, nodeGroupIds, pipelineIds });
+    saveGroupRelations(db, row.id, { userIds, nodeIds, nodeGroupIds, pipelineIds, subscriptionIds });
     const updated = db.raw.prepare(`SELECT * FROM user_groups WHERE id = ?`).get(row.id);
     return { userGroup: hydrateUserGroup(db, updated) };
   });

@@ -20,6 +20,8 @@ import { registerPipelineRoutes } from './routes/pipelines.js';
 import { registerUserRoutes } from './routes/users.js';
 import { registerUserGroupRoutes } from './routes/userGroups.js';
 import { registerSubscriptionRoutes } from './routes/subscriptions.js';
+import { registerSourceRoutes } from './routes/sources.js';
+import { createSubscriptionScheduler } from './services/subscriptionScheduler.js';
 
 export async function createApp(configOverrides = {}) {
   const config = loadConfig(configOverrides);
@@ -51,7 +53,7 @@ export async function createApp(configOverrides = {}) {
   });
   await app.register(cookie);
 
-  const deps = { db, auth, config };
+  const deps = { db, auth, config, sourceFetchImpl: configOverrides.sourceFetchImpl };
   registerAuthRoutes(app, deps);
   registerNodeRoutes(app, deps);
   registerGroupRoutes(app, deps);
@@ -62,6 +64,10 @@ export async function createApp(configOverrides = {}) {
   registerUserRoutes(app, deps);
   registerUserGroupRoutes(app, deps);
   registerSubscriptionRoutes(app, deps);
+  registerSourceRoutes(app, deps);
+
+  const scheduler = createSubscriptionScheduler(db, config, app.log);
+  scheduler.start();
 
   const distDir = path.resolve(process.cwd(), 'frontend', 'dist');
   if (config.serveStaticFrontend && fs.existsSync(distDir)) {
@@ -78,8 +84,9 @@ export async function createApp(configOverrides = {}) {
   }
 
   app.addHook('onClose', async () => {
+    scheduler.stop();
     db.close();
   });
 
-  return { app, db, config };
+  return { app, db, config, scheduler };
 }

@@ -34,6 +34,7 @@ export default function UserGroupsPage() {
   const [users, setUsers] = useState([]);
   const [globalNodes, setGlobalNodes] = useState([]);
   const [globalNodeGroups, setGlobalNodeGroups] = useState([]);
+  const [globalSources, setGlobalSources] = useState([]);
   const [globalPipelines, setGlobalPipelines] = useState([]);
   const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState([]);
@@ -47,17 +48,19 @@ export default function UserGroupsPage() {
   const [nodeIds, setNodeIds] = useState([]);
   const [nodeLabelSelector, setNodeLabelSelector] = useState('');
   const [nodeGroupIds, setNodeGroupIds] = useState([]);
+  const [subscriptionIds, setSubscriptionIds] = useState([]);
   const [pipelineIds, setPipelineIds] = useState([]);
 
   const [activePicker, setActivePicker] = useState(null);
 
   const loadAll = useCallback(async () => {
     try {
-      const [ugRes, uRes, nRes, gRes, pRes] = await Promise.all([
+      const [ugRes, uRes, nRes, gRes, sRes, pRes] = await Promise.all([
         request('/api/user-groups'),
         request('/api/users'),
         request('/api/nodes'),
         request('/api/groups'),
+        request('/api/sources'),
         request('/api/pipelines?kind=request'),
       ]);
       setUserGroups(ugRes.userGroups || []);
@@ -65,6 +68,7 @@ export default function UserGroupsPage() {
       setUsers(uRes.users || []);
       setGlobalNodes((nRes.nodes || []).filter((n) => !n.isPrivate));
       setGlobalNodeGroups((gRes.groups || []).filter((g) => !g.isPrivate));
+      setGlobalSources((sRes.sources || []).filter((s) => !s.isPrivate));
       setGlobalPipelines((pRes.pipelines || []).filter((p) => !p.isPrivate));
     } catch (err) {
       notify(err.message, 'error');
@@ -94,6 +98,7 @@ export default function UserGroupsPage() {
     setNodeIds([]);
     setNodeLabelSelector('');
     setNodeGroupIds([]);
+    setSubscriptionIds([]);
     setPipelineIds([]);
     setOpen(true);
   }, []);
@@ -139,6 +144,7 @@ export default function UserGroupsPage() {
     setNodeIds(ug.nodeIds || []);
     setNodeLabelSelector(ug.nodeLabelSelector || '');
     setNodeGroupIds(ug.nodeGroupIds || []);
+    setSubscriptionIds(ug.subscriptionIds || []);
     setPipelineIds(ug.pipelineIds || []);
     setOpen(true);
   };
@@ -153,6 +159,7 @@ export default function UserGroupsPage() {
         nodeIds,
         nodeLabelSelector,
         nodeGroupIds,
+        subscriptionIds,
         pipelineIds,
       };
       if (editing) await request(`/api/user-groups/${editing.id}`, { method: 'PUT', body });
@@ -242,6 +249,7 @@ export default function UserGroupsPage() {
             {t('userGroups.grantsSummary', {
               nodes: ug.nodeIds.length,
               groups: ug.nodeGroupIds.length,
+              sources: (ug.subscriptionIds || []).length,
               pipelines: (ug.pipelineIds || []).length,
             })}
           </Typography>
@@ -365,6 +373,20 @@ export default function UserGroupsPage() {
 
             <Box>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.75 }}>
+                <Typography variant="body2" fontWeight={500}>{t('userGroups.grantedSources')}</Typography>
+                <Button size="small" variant="outlined" onClick={() => setActivePicker('sources')}>
+                  {t('common.select')} ({subscriptionIds.length})
+                </Button>
+              </Stack>
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                {subscriptionIds.map((id) => (
+                  <Chip key={id} size="small" color="info" variant="outlined" label={globalSources.find((s) => s.id === id)?.name || id} />
+                ))}
+              </Box>
+            </Box>
+
+            <Box>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.75 }}>
                 <Typography variant="body2" fontWeight={500}>{t('userGroups.grantedPipelines')}</Typography>
                 <Button size="small" variant="outlined" onClick={() => setActivePicker('pipelines')}>
                   {t('common.select')} ({pipelineIds.length})
@@ -426,6 +448,20 @@ export default function UserGroupsPage() {
         }))}
         selectedIds={nodeGroupIds}
         onChange={setNodeGroupIds}
+      />
+
+      <BubblePickerDialog
+        open={activePicker === 'sources'}
+        onClose={() => setActivePicker(null)}
+        title={t('userGroups.grantedSources')}
+        items={globalSources.map((s) => ({
+          id: s.id,
+          label: s.name,
+          sublabel: s.format || s.mode,
+          labels: s.labels || {},
+        }))}
+        selectedIds={subscriptionIds}
+        onChange={setSubscriptionIds}
       />
 
       <BubblePickerDialog

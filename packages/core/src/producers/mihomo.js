@@ -12,6 +12,7 @@ import { getTargetPlatform } from '../platforms.js';
 import { parseMihomoUa, parseSemver } from '../common/ua.js';
 import { applyNodeOverrides } from './applyOverride.js';
 import { normalizeProduceOptions, buildProducerContext } from './base.js';
+import { parseMihomoNodes } from '../parser.js';
 
 const DEFAULT_MIHOMO_VERSION = getTargetPlatform('mihomo')?.defaultVersion || '1.19.12';
 
@@ -43,6 +44,10 @@ export function createMihomoProducer(versionOrOpts = {}) {
     ua: uaInfo,
     parseUa(uaStr) {
       return parseMihomoUa(uaStr !== undefined ? uaStr : uaInfo.raw);
+    },
+
+    parse(input) {
+      return parseMihomoNodes(input);
     },
 
     produce(nodes, enableOrOpts = {}, legacyOpts = {}) {

@@ -13,16 +13,16 @@ import {
   Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { useTranslation } from 'react-i18next';
-import CodeEditor from './CodeEditor.jsx';
 import ScriptFormDialog, { SCRIPT_TEMPLATES } from './ScriptFormDialog.jsx';
+import CodeWorkspaceDialog from './CodeWorkspaceDialog.jsx';
 
 /**
- * Unified Script Binding Picker for Single Nodes (`kind='node'`) and NodeGroups (`kind='node_group'`).
- * - Toggle `enableScript` to enable/disable script attachment.
- * - Toggle `useAnonymousScript`: when ON, hides named script/Pipeline selectors and shows ONLY the
- *   inline anonymous script editor (immediately initialized with a valid template); when OFF, shows
- *   named Script Library / Pipeline pickers.
+ * Unified Script Binding Picker for Single Nodes (`kind='node'`), NodeGroups (`kind='node_group'`),
+ * and Subscription Sources (`kind='subscribe'`).
+ * - Single compact header row: title + Enabled switch + Anonymous switch on the left,
+ *   and right-aligned "Open Editor" (when anonymous) or "New Script" (when named).
  */
 export default function ScriptBindingPicker({
   kind = 'node_group',
@@ -32,9 +32,11 @@ export default function ScriptBindingPicker({
   pipelines = [],
   onScriptCreated,
   title,
+  previewContext = null,
 }) {
   const { t } = useTranslation();
   const [createOpen, setCreateOpen] = useState(false);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
 
   const binding = {
     mode: value?.mode || 'none',
@@ -49,12 +51,13 @@ export default function ScriptBindingPicker({
   const isEnabled = binding.mode !== 'none';
   const isAnonymous = binding.mode === 'anonymous';
 
+  const resolveTemplate = () => SCRIPT_TEMPLATES[kind] || SCRIPT_TEMPLATES.node_group;
+
   const handleToggleEnabled = (checked) => {
     if (!checked) {
       onChange({ mode: 'none', scriptId: '', pipelineId: '', anonymousCode: '' });
       return;
     }
-    // Default to named script/pipeline if available, otherwise anonymous with starter template
     if (matchingScripts.length > 0) {
       onChange({ mode: 'script', scriptId: matchingScripts[0].id, pipelineId: '', anonymousCode: '' });
     } else if (matchingPipelines.length > 0) {
@@ -64,7 +67,7 @@ export default function ScriptBindingPicker({
         mode: 'anonymous',
         scriptId: '',
         pipelineId: '',
-        anonymousCode: SCRIPT_TEMPLATES[kind] || SCRIPT_TEMPLATES.node_group,
+        anonymousCode: resolveTemplate(),
       });
     }
   };
@@ -74,7 +77,7 @@ export default function ScriptBindingPicker({
       const starter =
         binding.anonymousCode && binding.anonymousCode.trim()
           ? binding.anonymousCode
-          : SCRIPT_TEMPLATES[kind] || SCRIPT_TEMPLATES.node_group;
+          : resolveTemplate();
       onChange({ mode: 'anonymous', scriptId: '', pipelineId: '', anonymousCode: starter });
     } else {
       onChange({
@@ -104,12 +107,26 @@ export default function ScriptBindingPicker({
     }
   };
 
+  const defaultTitle =
+    kind === 'node_group'
+      ? t('groups.filterScriptTitle')
+      : kind === 'subscribe'
+        ? t('sources.scriptTitle')
+        : t('nodes.nodeScriptTitle');
+
   return (
     <Box>
-      <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} sx={{ mb: 1 }}>
+      <Stack
+        direction="row"
+        justifyContent="space-between"
+        alignItems="center"
+        flexWrap="wrap"
+        gap={1}
+        sx={{ mb: isEnabled && !isAnonymous ? 1 : 0 }}
+      >
         <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
           <Typography variant="subtitle2" fontWeight={600}>
-            {title || (kind === 'node_group' ? t('groups.filterScriptTitle') : t('nodes.nodeScriptTitle'))}
+            {title || defaultTitle}
           </Typography>
           <FormControlLabel
             control={
@@ -140,6 +157,17 @@ export default function ScriptBindingPicker({
         {isEnabled && !isAnonymous && (
           <Button size="small" startIcon={<AddIcon fontSize="small" />} onClick={() => setCreateOpen(true)}>
             {t('scripts.createScript')}
+          </Button>
+        )}
+
+        {isEnabled && isAnonymous && (
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<OpenInNewIcon fontSize="small" />}
+            onClick={() => setWorkspaceOpen(true)}
+          >
+            {t('scripts.openEditor')}
           </Button>
         )}
       </Stack>
@@ -200,16 +228,18 @@ export default function ScriptBindingPicker({
         </Grid>
       )}
 
-      {isEnabled && isAnonymous && (
-        <Box sx={{ mt: 1 }}>
-          <CodeEditor
-            value={binding.anonymousCode}
-            onChange={(val) => onChange({ ...binding, anonymousCode: val })}
-            language="javascript"
-            minHeight="120px"
-          />
-        </Box>
-      )}
+      <CodeWorkspaceDialog
+        open={workspaceOpen}
+        onClose={() => setWorkspaceOpen(false)}
+        mode="script"
+        kind={kind}
+        language="javascript"
+        value={binding.anonymousCode}
+        defaultTemplate={resolveTemplate()}
+        title={title || defaultTitle}
+        previewContext={previewContext}
+        onApply={(nextCode) => onChange({ ...binding, anonymousCode: nextCode })}
+      />
 
       <ScriptFormDialog
         open={createOpen}

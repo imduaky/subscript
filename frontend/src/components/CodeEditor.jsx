@@ -4,28 +4,37 @@ import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { yaml } from '@codemirror/lang-yaml';
 import { oneDark } from '@codemirror/theme-one-dark';
+import { useTranslation } from 'react-i18next';
 import { useApp } from '../context/AppContext.jsx';
+import { createSubScriptIdeExtensions } from '../utils/subscriptIde.js';
 import '../styles/editor.css';
 
 /**
- * CodeMirror 6 editor that expands naturally to display full script content,
- * introducing an internal scrollbar only when height exceeds 80% of the viewport (`80vh`).
+ * CodeMirror 6 editor with optional SubScript Mini-IDE autocomplete & hover documentation
+ * (`ideKind`: `'request' | 'subscribe' | 'node_group' | 'node' | 'override'`).
  */
 export default function CodeEditor({
   value = '',
   onChange,
   language = 'javascript',
+  ideKind = '',
   minHeight = '140px',
   maxHeight = '80vh',
   readOnly = false,
 }) {
   const { resolvedThemeMode } = useApp();
+  const { i18n } = useTranslation();
 
   const extensions = useMemo(() => {
     if (language === 'json') return [json()];
     if (language === 'yaml') return [yaml()];
-    return [javascript()];
-  }, [language]);
+    if (language === 'text') return [];
+    const base = [javascript()];
+    if (ideKind && !readOnly) {
+      base.push(...createSubScriptIdeExtensions({ scriptKind: ideKind, lang: i18n.language }));
+    }
+    return base;
+  }, [language, ideKind, readOnly, i18n.language]);
 
   return (
     <div className="subscript-code-editor">
@@ -41,6 +50,10 @@ export default function CodeEditor({
           lineNumbers: true,
           foldGutter: true,
           highlightActiveLine: !readOnly,
+          autocompletion: !readOnly,
+          closeBrackets: !readOnly,
+          bracketMatching: true,
+          indentOnInput: true,
         }}
       />
     </div>

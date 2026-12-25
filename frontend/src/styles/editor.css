@@ -20,3 +20,38 @@
   overflow: auto;
   max-height: 80vh;
 }
+
+/* Mini-IDE Autocomplete & Hover Documentation Tooltips */
+.cm-tooltip.cm-tooltip-autocomplete {
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.cm-tooltip.cm-completionInfo {
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  max-width: 320px;
+}
+
+.subscript-ide-hover {
+  padding: 8px 10px;
+  max-width: 360px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.subscript-ide-hover-sig {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: 600;
+  margin-bottom: 3px;
+  word-break: break-word;
+}
+
+.subscript-ide-hover-info {
+  opacity: 0.88;
+}

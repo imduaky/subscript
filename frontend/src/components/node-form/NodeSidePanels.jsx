@@ -20,6 +20,7 @@ import {
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import {
   TARGET_PLATFORMS,
   MUX_PROTOCOLS,
@@ -67,6 +68,7 @@ export function renderNodeSidePanel(
     syncAnonListToDraft,
     updateTargetBinding,
     onRequestCreateNamedOverride,
+    onOpenAnonOverrideEditor,
   },
 ) {
   if (panelId === 'preview') {
@@ -599,70 +601,65 @@ export function renderNodeSidePanel(
               )}
             </Stack>
           ) : (
-            <Stack spacing={1.25}>
+            <Stack spacing={1}>
               {parseErr && <PlainHint severity="error">{parseErr}</PlainHint>}
               {anonList.map((item, idx) => (
-                <Box
+                <Stack
                   key={item._uid || idx}
-                  sx={{ p: 1.25, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}
+                  direction="row"
+                  justifyContent="space-between"
+                  alignItems="center"
+                  spacing={1}
+                  sx={{ px: 1.25, py: 0.9, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}
                 >
-                  <Stack
-                    direction="row"
-                    justifyContent="space-between"
-                    alignItems="center"
-                    sx={{ mb: 1 }}
-                  >
+                  <Stack direction="row" spacing={1} alignItems="center">
                     <Typography variant="caption" fontWeight={600}>
                       {t('nodes.anonOverrideItem', { index: idx + 1 })}
                     </Typography>
-                    <Stack direction="row" spacing={0.5} alignItems="center">
-                      <FormControl size="small" sx={{ minWidth: 88 }}>
-                        <Select
-                          value={item.format}
-                          onChange={(e) => {
-                            const nextFmt = e.target.value;
-                            const isUntouched =
-                              !item.text.trim() ||
-                              Object.values(OVERRIDE_TEMPLATES).includes(item.text);
-                            const nextText = isUntouched ? OVERRIDE_TEMPLATES[nextFmt] : item.text;
-                            const nextList = anonList.map((x, i) =>
-                              i === idx ? { ...x, format: nextFmt, text: nextText } : x,
-                            );
-                            syncAnonListToDraft(targetId, nextList);
-                          }}
-                        >
-                          <MenuItem value="js">JS</MenuItem>
-                          <MenuItem value="json">JSON</MenuItem>
-                          <MenuItem value="yaml">YAML</MenuItem>
-                        </Select>
-                      </FormControl>
-                      {anonList.length > 1 && (
-                        <IconButton
-                          size="small"
-                          color="error"
-                          onClick={() => {
-                            const nextList = anonList.filter((_, i) => i !== idx);
-                            syncAnonListToDraft(targetId, nextList);
-                          }}
-                        >
-                          <DeleteIcon fontSize="small" />
-                        </IconButton>
-                      )}
-                    </Stack>
+                    <FormControl size="small" sx={{ minWidth: 84 }}>
+                      <Select
+                        value={item.format}
+                        onChange={(e) => {
+                          const nextFmt = e.target.value;
+                          const isUntouched =
+                            !item.text.trim() ||
+                            Object.values(OVERRIDE_TEMPLATES).includes(item.text);
+                          const nextText = isUntouched ? OVERRIDE_TEMPLATES[nextFmt] : item.text;
+                          const nextList = anonList.map((x, i) =>
+                            i === idx ? { ...x, format: nextFmt, text: nextText } : x,
+                          );
+                          syncAnonListToDraft(targetId, nextList);
+                        }}
+                      >
+                        <MenuItem value="js">JS</MenuItem>
+                        <MenuItem value="json">JSON</MenuItem>
+                        <MenuItem value="yaml">YAML</MenuItem>
+                      </Select>
+                    </FormControl>
                   </Stack>
-                  <CodeEditor
-                    value={item.text}
-                    language={item.format === 'js' ? 'javascript' : item.format}
-                    minHeight="130px"
-                    maxHeight="34vh"
-                    onChange={(val) => {
-                      const nextList = anonList.map((x, i) =>
-                        i === idx ? { ...x, text: val } : x,
-                      );
-                      syncAnonListToDraft(targetId, nextList);
-                    }}
-                  />
-                </Box>
+                  <Stack direction="row" spacing={0.5} alignItems="center">
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<OpenInNewIcon fontSize="small" />}
+                      onClick={() => onOpenAnonOverrideEditor?.(targetId, idx)}
+                    >
+                      {t('scripts.openEditor')}
+                    </Button>
+                    {anonList.length > 1 && (
+                      <IconButton
+                        size="small"
+                        color="error"
+                        onClick={() => {
+                          const nextList = anonList.filter((_, i) => i !== idx);
+                          syncAnonListToDraft(targetId, nextList);
+                        }}
+                      >
+                        <DeleteIcon fontSize="small" />
+                      </IconButton>
+                    )}
+                  </Stack>
+                </Stack>
               ))}
             </Stack>
           )}

@@ -24,7 +24,7 @@ Pages fill 100% of the viewport width and height with no artificial centered `ma
 +----------------------+------------------------------------------------------+
 ```
 
-- **Sidebar Labels (`zh-CN`)**: Keep navigation labels clean and concise in Chinese while keeping `Pipeline` untranslated: `单节点`, `节点组`, `节点覆写`, `脚本`, `Pipeline`, `订阅`, `密钥`, `用户`, `用户组`, `设置`.
+- **Sidebar Labels (`zh-CN`)**: Keep navigation labels clean and concise in Chinese while keeping `Pipeline` untranslated: `单节点`, `节点组`, `订阅源`, `节点覆写`, `脚本`, `Pipeline`, `订阅链接`, `密钥`, `用户`, `用户组`, `设置`.
 - **Bottom Quick Bar**: Pinned at the bottom-left for instant switching of Language (`zh-CN` / `en-US`), Theme (`System` / `Light` / `Dark`), Active Backend (multi-backend switcher + Local Mode), and Self-Service Password Change.
 
 ## 2. Theme, Radius, Required Fields & Copy / i18n Hygiene
@@ -75,7 +75,7 @@ Pages fill 100% of the viewport width and height with no artificial centered `ma
 
 - **Single Top-Right Close Button & No Backdrop Dismissal (`AppDialog`)**: All dialogs use `AppDialog` + `DialogHeader` with a single top-right `×` close button; backdrop clicks and Escape key NEVER dismiss dialogs. Keep dialog `open` booleans separate from payload state to avoid exit-transition flashes.
 - **Modal / Dialog Focus Outline Suppression**: `AppDialog` and full-viewport `<Modal>` workspace containers MUST set `disableAutoFocus`, `disableRestoreFocus`, and suppress `:focus` / `:focus-visible` outlines on `.MuiModal-root`, `.MuiDialog-container`, `.MuiDialog-paper`, and FocusTrap sentinels.
-- **Anonymous Mode Toggle Hides Named Settings**: When enabling Anonymous Override (in `NodeFormDialog`) or Anonymous Script (in `ScriptBindingPicker`), immediately hide named override/script/Pipeline pickers and auto-initialize a valid template synced to draft state.
+- **Anonymous Mode Toggle Hides Named Settings & Full-Workspace Mini-IDE (`CodeWorkspaceDialog`)**: When enabling Anonymous Override (in `NodeFormDialog`) or Anonymous Script (in `ScriptBindingPicker`), immediately hide named override/script/Pipeline pickers and place a compact single-row right-aligned `打开编辑器` button (no redundant summary card). `CodeWorkspaceDialog` (~`92vw × 88vh` split-pane CodeMirror editor with SubScript autocomplete & hover documentation + live preview) is used uniformly for anonymous scripts (`subscribe`, `node_group`, `node`), anonymous overrides (`js` / `json` / `yaml`), subscription raw content, and named scripts/overrides.
 - **Multi-Platform Extensibility**: Drive platforms dynamically from `@subscript/core`'s `TARGET_PLATFORMS`; never hardcode side-by-side platform columns.
 - **Auto-Inserted Code Templates & No System-Path Fields**: JS / JSON / YAML editors auto-populate starter templates; omit host-specific filesystem path fields (`certificate_path`, `executable_path`, `data_directory`, `state_directory`) from canonical node forms.
 - **Universal Labels (`LabelEditor`) & Unified Search**: All resources validate strict label keys/values (letters, digits, `.`, `_`, `-`, no spaces, start/end alphanumeric), store keys sorted lexicographically, and sort lists with labeled items first. Every table toolbar uses `filterByQuery` from `@subscript/core`.

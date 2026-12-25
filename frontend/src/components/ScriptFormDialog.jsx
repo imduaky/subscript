@@ -13,11 +13,13 @@ import {
   TextField,
 } from '@mui/material';
 import SaveIcon from '@mui/icons-material/Save';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../context/AppContext.jsx';
 import AppDialog from './AppDialog.jsx';
 import DialogHeader from './DialogHeader.jsx';
 import CodeEditor from './CodeEditor.jsx';
+import CodeWorkspaceDialog from './CodeWorkspaceDialog.jsx';
 import FieldHint from './FieldHint.jsx';
 import LabelEditor from './LabelEditor.jsx';
 import RemoteCacheFields from './RemoteCacheFields.jsx';
@@ -52,6 +54,27 @@ export async function produce({ lib, config, user, secret, ua, prev, response, l
   return node;
 }
 `,
+  subscribe: `export default function (content, { lib, platform, response, subscription, logger }) {
+  let nodes = [];
+  if (platform === "mihomo") {
+    const cfg = lib.yaml.safeLoad(content);
+    const mihomo = lib.createMihomo();
+    nodes = mihomo.parse([...(cfg?.proxies || [])]);
+  } else if (platform === "sing-box") {
+    const cfg = JSON.parse(content);
+    const singbox = lib.createSingBox();
+    nodes = singbox.parse([...(cfg?.outbounds || []), ...(cfg?.endpoints || [])]);
+  } else {
+    nodes = lib.parseNodes(content, { format: platform || "auto" }).nodes || [];
+  }
+  return nodes.map((n) => {
+    if (n.name.includes("香港")) {
+      n.nodeMeta.label.Location = "HKG";
+    }
+    return n;
+  });
+}
+`,
 };
 
 /**
@@ -82,6 +105,7 @@ export default function ScriptFormDialog({
   const [cacheEnabled, setCacheEnabled] = useState(true);
   const [cacheTtl, setCacheTtl] = useState(300);
   const [cacheKey, setCacheKey] = useState('');
+  const [ideOpen, setIdeOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -183,6 +207,7 @@ export default function ScriptFormDialog({
                   <MenuItem value="request">{t('scripts.typeRequest')}</MenuItem>
                   <MenuItem value="node_group">{t('scripts.typeNodeGroup')}</MenuItem>
                   <MenuItem value="node">{t('scripts.typeNode')}</MenuItem>
+                  <MenuItem value="subscribe">{t('scripts.typeSubscribe')}</MenuItem>
                 </Select>
               </FormControl>
             </Grid>
@@ -225,20 +250,33 @@ export default function ScriptFormDialog({
             />
           ) : (
             <>
-              <FieldHint
-                label={t('scripts.esmTitle')}
-                description={
-                  scriptType === 'request'
-                    ? t('terms.trustHttp')
-                    : scriptType === 'node_group'
-                      ? t('scripts.nodeGroupHint')
-                      : t('scripts.nodeScriptHint')
-                }
-              />
+              <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                <FieldHint
+                  label={t('scripts.esmTitle')}
+                  description={
+                    scriptType === 'request'
+                      ? t('terms.trustHttp')
+                      : scriptType === 'node_group'
+                        ? t('scripts.nodeGroupHint')
+                        : scriptType === 'subscribe'
+                          ? t('scripts.subscribeScriptHint')
+                          : t('scripts.nodeScriptHint')
+                  }
+                />
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<OpenInNewIcon fontSize="small" />}
+                  onClick={() => setIdeOpen(true)}
+                >
+                  {t('scripts.openEditor')}
+                </Button>
+              </Stack>
               <CodeEditor
                 value={code}
                 onChange={setCode}
                 language="javascript"
+                ideKind={scriptType}
                 readOnly={isReadOnly}
               />
             </>
@@ -259,6 +297,19 @@ export default function ScriptFormDialog({
           </Button>
         </DialogActions>
       )}
+
+      <CodeWorkspaceDialog
+        open={ideOpen}
+        onClose={() => setIdeOpen(false)}
+        mode="script"
+        kind={scriptType}
+        language="javascript"
+        value={code}
+        defaultTemplate={SCRIPT_TEMPLATES[scriptType] || SCRIPT_TEMPLATES.request}
+        title={name ? `${t('scripts.editScript')} · ${name}` : t('scripts.editorWorkspaceTitle')}
+        readOnly={isReadOnly}
+        onApply={setCode}
+      />
     </AppDialog>
   );
 }

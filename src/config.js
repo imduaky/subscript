@@ -114,5 +114,13 @@ export function loadConfig(overrides = {}) {
       merged.serveStaticFrontend !== undefined
         ? Boolean(merged.serveStaticFrontend)
         : process.env.SUBSCRIPT_SERVE_FRONTEND !== 'false',
+    allowUserPrivateProxy:
+      merged.allowUserPrivateProxy !== undefined
+        ? Boolean(merged.allowUserPrivateProxy)
+        : process.env.SUBSCRIPT_ALLOW_USER_PRIVATE_PROXY === 'true',
+    subscriptionSchedulerIntervalMs:
+      merged.subscriptionSchedulerIntervalMs !== undefined
+        ? Number(merged.subscriptionSchedulerIntervalMs)
+        : Number(process.env.SUBSCRIPT_SCHEDULER_INTERVAL_MS ?? 30000),
   };
 }

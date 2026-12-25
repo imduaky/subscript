@@ -12,6 +12,7 @@ import ScriptsPage from './pages/ScriptsPage.jsx';
 import PipelinesPage from './pages/PipelinesPage.jsx';
 import SubscriptionsPage from './pages/SubscriptionsPage.jsx';
 import SubscriptionDebugPage from './pages/SubscriptionDebugPage.jsx';
+import SourcesPage from './pages/SourcesPage.jsx';
 import SecretsPage from './pages/SecretsPage.jsx';
 import UsersPage from './pages/UsersPage.jsx';
 import UserGroupsPage from './pages/UserGroupsPage.jsx';
@@ -37,6 +38,7 @@ function AppRoutes() {
               <Route path="/overrides" element={<OverridesPage />} />
               {mode === 'backend' && (
                 <>
+                  <Route path="/sources" element={<SourcesPage />} />
                   <Route path="/scripts" element={<Navigate to="/scripts/request" replace />} />
                   <Route path="/scripts/:scriptType" element={<ScriptsPage />} />
                   <Route path="/pipelines" element={<PipelinesPage />} />

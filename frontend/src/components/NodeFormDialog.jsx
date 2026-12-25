@@ -43,6 +43,7 @@ import BubblePickerDialog from './BubblePickerDialog.jsx';
 import LabelEditor from './LabelEditor.jsx';
 import OverrideFormDialog, { OVERRIDE_TEMPLATES } from './OverrideFormDialog.jsx';
 import ScriptBindingPicker from './ScriptBindingPicker.jsx';
+import CodeWorkspaceDialog from './CodeWorkspaceDialog.jsx';
 import { buildConversionPreview } from './ConversionPreviewDialog.jsx';
 import NodeTypePicker from './node-form/NodeTypePicker.jsx';
 import NodeProtocolFields from './node-form/NodeProtocolFields.jsx';
@@ -105,6 +106,7 @@ export default function NodeFormDialog({
   const [createOvOpen, setCreateOvOpen] = useState(false);
   const [createOvTarget, setCreateOvTarget] = useState(TARGET_PLATFORMS[0]?.id || 'sing-box');
   const [memberPickerOpen, setMemberPickerOpen] = useState(false);
+  const [anonOvEditor, setAnonOvEditor] = useState({ open: false, targetId: '', index: 0 });
 
   useEffect(() => {
     if (open) {
@@ -418,6 +420,9 @@ export default function NodeFormDialog({
     onRequestCreateNamedOverride: (targetId) => {
       setCreateOvTarget(targetId);
       setCreateOvOpen(true);
+    },
+    onOpenAnonOverrideEditor: (targetId, index) => {
+      setAnonOvEditor({ open: true, targetId, index });
     },
   };
 
@@ -879,6 +884,12 @@ export default function NodeFormDialog({
                           scripts={allNodeScripts}
                           pipelines={allNodePipelines}
                           onScriptCreated={onScriptCreated}
+                          previewContext={{
+                            node: { ...draft, name: draft.name?.trim() || 'Preview-Node' },
+                            groups: allGroups,
+                            overrides: allOverrides,
+                            overridePipelines: allOverridePipelines,
+                          }}
                         />
                       </Box>
                     )}
@@ -940,6 +951,39 @@ export default function NodeFormDialog({
           }
         }}
       />
+
+      {(() => {
+        const activeList = anonDraftLists[anonOvEditor.targetId] || [];
+        const activeEntry = activeList[anonOvEditor.index] || { format: 'js', text: OVERRIDE_TEMPLATES.js };
+        const platformLabel =
+          TARGET_PLATFORMS.find((p) => p.id === anonOvEditor.targetId)?.label || anonOvEditor.targetId;
+        return (
+          <CodeWorkspaceDialog
+            open={anonOvEditor.open}
+            onClose={() => setAnonOvEditor((p) => ({ ...p, open: false }))}
+            mode="override"
+            allowFormatChange
+            language={activeEntry.format === 'js' ? 'javascript' : activeEntry.format}
+            value={activeEntry.text}
+            defaultTemplate={OVERRIDE_TEMPLATES[activeEntry.format] || OVERRIDE_TEMPLATES.js}
+            title={`${t('nodes.overridePanelTitle', { platform: platformLabel })} · ${t('nodes.anonOverrideItem', { index: anonOvEditor.index + 1 })}`}
+            previewContext={{
+              node: { ...draft, name: draft.name?.trim() || 'Preview-Node' },
+              targetPlatform: anonOvEditor.targetId || 'sing-box',
+              groups: allGroups,
+              overrides: allOverrides,
+              overridePipelines: allOverridePipelines,
+            }}
+            onApply={(nextText, nextFmt) => {
+              const fmt = nextFmt || activeEntry.format;
+              const nextList = activeList.map((item, i) =>
+                i === anonOvEditor.index ? { ...item, format: fmt, text: nextText } : item,
+              );
+              syncAnonListToDraft(anonOvEditor.targetId, nextList);
+            }}
+          />
+        );
+      })()}
     </>
   );
 }

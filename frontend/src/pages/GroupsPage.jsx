@@ -50,6 +50,7 @@ export default function GroupsPage() {
 
   const [groups, setGroups] = useState([]);
   const [nodes, setNodes] = useState([]);
+  const [sources, setSources] = useState([]);
   const [overrides, setOverrides] = useState([]);
   const [overridePipelines, setOverridePipelines] = useState([]);
   const [groupScripts, setGroupScripts] = useState([]);
@@ -59,10 +60,12 @@ export default function GroupsPage() {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [name, setName] = useState('');
   const [labels, setLabels] = useState({});
   const [nodeIds, setNodeIds] = useState([]);
+  const [subscriptionIds, setSubscriptionIds] = useState([]);
   const [labelSelector, setLabelSelector] = useState('');
   const [groupOverrides, setGroupOverrides] = useState({});
   const [overrideTargetTab, setOverrideTargetTab] = useState(TARGET_PLATFORMS[0]?.id || 'sing-box');
@@ -81,9 +84,10 @@ export default function GroupsPage() {
   const loadData = useCallback(async () => {
     try {
       if (isBackend) {
-        const [gRes, nRes, oRes, opRes, gsRes, gpRes] = await Promise.all([
+        const [gRes, nRes, sRes, oRes, opRes, gsRes, gpRes] = await Promise.all([
           request('/api/groups'),
           request('/api/nodes'),
+          request('/api/sources'),
           request('/api/overrides'),
           request('/api/pipelines?kind=override'),
           request('/api/scripts?scriptType=node_group'),
@@ -91,6 +95,7 @@ export default function GroupsPage() {
         ]);
         setGroups(gRes.groups || []);
         setNodes(nRes.nodes || []);
+        setSources(sRes.sources || []);
         setOverrides(oRes.overrides || []);
         setOverridePipelines(opRes.pipelines || []);
         setGroupScripts(gsRes.scripts || []);
@@ -167,6 +172,7 @@ export default function GroupsPage() {
     setName('');
     setLabels({});
     setNodeIds([]);
+    setSubscriptionIds([]);
     setLabelSelector('');
     setGroupOverrides({});
     setScriptBinding({ mode: 'none', scriptId: '', pipelineId: '', anonymousCode: '' });
@@ -222,6 +228,7 @@ export default function GroupsPage() {
         name,
         labels,
         nodeIds,
+        subscriptionIds,
         labelSelector,
         overrides: groupOverrides,
         scriptBinding,
@@ -263,6 +270,22 @@ export default function GroupsPage() {
     [nodes],
   );
 
+  const sourceNameById = useMemo(
+    () => Object.fromEntries(sources.map((s) => [s.id, s.name])),
+    [sources],
+  );
+
+  const sourceBubbleItems = useMemo(
+    () =>
+      sources.map((s) => ({
+        id: s.id,
+        label: s.name,
+        sublabel: s.format || s.mode,
+        labels: s.labels || {},
+      })),
+    [sources],
+  );
+
   const nodeBubbleItems = useMemo(
     () =>
       nodes.map((n) => ({
@@ -297,8 +320,19 @@ export default function GroupsPage() {
         minWidth: 170,
         render: (g) => {
           const resolved = resolveGroupNodes(g.staticNodeIds || g.nodeIds || [], g.labelSelector);
+          const subIds = g.subscriptionIds || [];
           return (
             <Stack direction="row" spacing={0.5} sx={{ overflow: 'hidden' }}>
+              {subIds.map((sid) => (
+                <Chip
+                  key={`src-${sid}`}
+                  size="small"
+                  color="primary"
+                  variant="outlined"
+                  label={`${t('groups.sourcePrefix')}: ${sourceNameById[sid] || sid}`}
+                  sx={{ height: 20, fontSize: 11 }}
+                />
+              ))}
               {resolved.map((n) => (
                 <Chip key={n.id} size="small" variant="outlined" label={n.name} sx={{ height: 20, fontSize: 11 }} />
               ))}
@@ -313,13 +347,16 @@ export default function GroupsPage() {
         minWidth: 80,
         sortable: true,
         sortValue: (g) => resolveGroupNodes(g.staticNodeIds || g.nodeIds || [], g.labelSelector).length,
-        render: (g) => (
-          <Typography variant="caption" color="text.secondary">
-            {t('groups.memberCount', {
-              count: resolveGroupNodes(g.staticNodeIds || g.nodeIds || [], g.labelSelector).length,
-            })}
-          </Typography>
-        ),
+        render: (g) => {
+          const nodeCount = resolveGroupNodes(g.staticNodeIds || g.nodeIds || [], g.labelSelector).length;
+          const subCount = (g.subscriptionIds || []).length;
+          return (
+            <Typography variant="caption" color="text.secondary">
+              {t('groups.memberCount', { count: nodeCount })}
+              {subCount > 0 ? ` + ${t('groups.sourceCount', { count: subCount })}` : ''}
+            </Typography>
+          );
+        },
       },
       {
         id: 'actions',
@@ -350,7 +387,7 @@ export default function GroupsPage() {
         ),
       },
     ],
-    [t, resolveGroupNodes, openGroupPreview, handleDelete],
+    [t, resolveGroupNodes, openGroupPreview, handleDelete, sourceNameById],
   );
 
   const activeTargetOverrides = overrides.filter((o) => o.target === overrideTargetTab && !o.isAnonymous);
@@ -371,6 +408,7 @@ export default function GroupsPage() {
           setName(g.name);
           setLabels(g.labels || {});
           setNodeIds(g.staticNodeIds || g.nodeIds || []);
+          setSubscriptionIds(g.subscriptionIds || []);
           setLabelSelector(g.labelSelector || '');
           setGroupOverrides(g.overrides || {});
           setScriptBinding(
@@ -435,6 +473,31 @@ export default function GroupsPage() {
                 />
               ))}
             </Box>
+
+            {isBackend && (
+              <Box>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.75 }}>
+                  <Typography variant="body2" fontWeight={500}>
+                    {t('groups.selectSources')}
+                  </Typography>
+                  <Button size="small" variant="outlined" onClick={() => setSourcePickerOpen(true)}>
+                    {t('common.select')} ({subscriptionIds.length})
+                  </Button>
+                </Stack>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                  {subscriptionIds.map((sid) => (
+                    <Chip
+                      key={sid}
+                      size="small"
+                      color="primary"
+                      variant="outlined"
+                      label={sourceNameById[sid] || sid}
+                      onDelete={() => setSubscriptionIds((prev) => prev.filter((x) => x !== sid))}
+                    />
+                  ))}
+                </Box>
+              </Box>
+            )}
 
             <Divider />
 
@@ -551,6 +614,13 @@ export default function GroupsPage() {
                   scripts={groupScripts}
                   pipelines={groupPipelines}
                   onScriptCreated={loadData}
+                  previewContext={{
+                    group: { id: editing?.id || 'preview', name: name || 'Preview', labels },
+                    nodes: resolveGroupNodes(nodeIds, labelSelector),
+                    groups,
+                    overrides,
+                    overridePipelines,
+                  }}
                 />
               </Box>
             )}
@@ -573,6 +643,15 @@ export default function GroupsPage() {
         enableLabelSelector
         labelSelector={labelSelector}
         onLabelSelectorChange={setLabelSelector}
+      />
+
+      <BubblePickerDialog
+        open={sourcePickerOpen}
+        onClose={() => setSourcePickerOpen(false)}
+        title={t('groups.selectSources')}
+        items={sourceBubbleItems}
+        selectedIds={subscriptionIds}
+        onChange={setSubscriptionIds}
       />
 
       <OverrideFormDialog

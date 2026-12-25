@@ -95,6 +95,12 @@ export function toInternalNode(n) {
   if (n.notes || n.nodeMeta?.notes) {
     meta.notes = n.notes || n.nodeMeta?.notes;
   }
+  if (n.subscriptionId || n.nodeMeta?.subscriptionId) {
+    meta.subscriptionId = n.subscriptionId || n.nodeMeta?.subscriptionId;
+  }
+  if (n.subscriptionName || n.nodeMeta?.subscriptionName) {
+    meta.subscriptionName = n.subscriptionName || n.nodeMeta?.subscriptionName;
+  }
   return {
     name: n.name || '',
     type: n.type || '',

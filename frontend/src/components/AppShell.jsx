@@ -33,6 +33,7 @@ import CodeIcon from '@mui/icons-material/Code';
 import HttpIcon from '@mui/icons-material/Http';
 import FilterListIcon from '@mui/icons-material/FilterList';
 import MemoryIcon from '@mui/icons-material/Memory';
+import RssFeedIcon from '@mui/icons-material/RssFeed';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import LinkIcon from '@mui/icons-material/Link';
 import KeyIcon from '@mui/icons-material/Key';
@@ -167,6 +168,7 @@ export default function AppShell({ children }) {
     { path: '/scripts/request', label: t('scripts.typeRequest'), icon: <HttpIcon fontSize="small" /> },
     { path: '/scripts/node-group', label: t('scripts.typeNodeGroup'), icon: <FilterListIcon fontSize="small" /> },
     { path: '/scripts/node', label: t('scripts.typeNode'), icon: <MemoryIcon fontSize="small" /> },
+    { path: '/scripts/subscribe', label: t('scripts.typeSubscribe'), icon: <RssFeedIcon fontSize="small" /> },
   ];
 
   const navGroups = [
@@ -175,6 +177,9 @@ export default function AppShell({ children }) {
       items: [
         { path: '/nodes', label: t('nav.nodes'), icon: <HubIcon fontSize="small" /> },
         { path: '/groups', label: t('nav.groups'), icon: <FolderCopyIcon fontSize="small" /> },
+        ...(isBackend
+          ? [{ path: '/sources', label: t('nav.sources'), icon: <RssFeedIcon fontSize="small" /> }]
+          : []),
         { path: '/overrides', label: t('nav.overrides'), icon: <TuneIcon fontSize="small" /> },
       ],
     },

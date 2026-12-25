@@ -6,6 +6,7 @@ import {
   deepMerge,
   detectCycles,
   parseImportText,
+  detectSubscriptionFormat,
   createSingBoxProducer,
   createMihomoProducer,
   matchesLabelSelector,
@@ -408,4 +409,69 @@ test('Parser directly imports SubScript internal objects (single & batch) preser
   const singleRes = parseImportText(JSON.stringify(internalBatch[0]), { format: 'internal' });
   assert.equal(singleRes.nodes.length, 1);
   assert.equal(singleRes.nodes[0].name, 'Internal-HK');
+});
+
+test('detectSubscriptionFormat identifies mihomo, sing-box, uri (plain & multiline base64), internal, and unknown', () => {
+  const mihomoYaml = `
+proxies:
+  - name: "香港 01"
+    type: ss
+    server: hk.example.com
+    port: 8388
+    cipher: aes-128-gcm
+    password: secret
+`;
+  assert.equal(detectSubscriptionFormat(mihomoYaml), 'mihomo');
+
+  const singboxJson = JSON.stringify({
+    outbounds: [
+      {
+        type: 'shadowsocks',
+        tag: 'HK-01',
+        server: 'hk.example.com',
+        server_port: 8388,
+        method: 'aes-128-gcm',
+        password: 'secret',
+      },
+    ],
+  });
+  assert.equal(detectSubscriptionFormat(singboxJson), 'sing-box');
+
+  const uriText = 'ss://YWVzLTEyOC1nY206c2VjcmV0@hk.example.com:8388#HK-URI';
+  assert.equal(detectSubscriptionFormat(uriText), 'uri');
+
+  const multilineB64 = Buffer.from(`${uriText}\n${uriText}`, 'utf8')
+    .toString('base64')
+    .replace(/(.{20})/g, '$1\n');
+  assert.equal(detectSubscriptionFormat(multilineB64), 'uri');
+  assert.equal(parseImportText(multilineB64).nodes.length, 2);
+
+  const internalJson = JSON.stringify([
+    { name: 'NodeA', type: 'shadowsocks', config: { server: '1.1.1.1', server_port: 443, method: 'aes-128-gcm', password: 'p' } },
+  ]);
+  assert.equal(detectSubscriptionFormat(internalJson), 'internal');
+
+  assert.equal(detectSubscriptionFormat('this is completely unrecognized plain text 12345'), '');
+});
+
+test('createMihomoProducer().parse() and createSingBoxProducer().parse() return internal nodes with nodeMeta', () => {
+  const mh = createMihomoProducer();
+  const mhNodes = mh.parse([
+    { name: '香港节点', type: 'ss', server: '1.2.3.4', port: 443, cipher: 'aes-128-gcm', password: 'pw' },
+  ]);
+  assert.equal(mhNodes.length, 1);
+  assert.equal(mhNodes[0].name, '香港节点');
+  assert.equal(mhNodes[0].type, 'shadowsocks');
+  assert.deepEqual(mhNodes[0].nodeMeta.label, {});
+  mhNodes[0].nodeMeta.label.Location = 'HKG';
+  assert.equal(mhNodes[0].nodeMeta.label.Location, 'HKG');
+
+  const sb = createSingBoxProducer();
+  const sbNodes = sb.parse([
+    { type: 'trojan', tag: '香港 Trojan', server: '5.6.7.8', server_port: 443, password: 'pw' },
+  ]);
+  assert.equal(sbNodes.length, 1);
+  assert.equal(sbNodes[0].name, '香港 Trojan');
+  assert.equal(sbNodes[0].type, 'trojan');
+  assert.deepEqual(sbNodes[0].nodeMeta.label, {});
 });

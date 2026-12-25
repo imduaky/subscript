@@ -300,12 +300,14 @@ export default function PipelinesPage() {
             request: 'info',
             node_group: 'success',
             node: 'warning',
+            subscribe: 'primary',
             override: 'secondary',
           };
           const labelMap = {
             request: t('pipelines.kindRequest'),
             node_group: t('pipelines.kindNodeGroup'),
             node: t('pipelines.kindNode'),
+            subscribe: t('pipelines.kindSubscribe'),
             override: t('pipelines.kindOverride'),
           };
           return (
@@ -415,6 +417,7 @@ export default function PipelinesPage() {
                     <MenuItem value="request">{t('pipelines.kindRequest')}</MenuItem>
                     <MenuItem value="node_group">{t('pipelines.kindNodeGroup')}</MenuItem>
                     <MenuItem value="node">{t('pipelines.kindNode')}</MenuItem>
+                    <MenuItem value="subscribe">{t('pipelines.kindSubscribe')}</MenuItem>
                     <MenuItem value="override">{t('pipelines.kindOverride')}</MenuItem>
                   </Select>
                 </FormControl>

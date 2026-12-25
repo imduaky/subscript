@@ -13,6 +13,7 @@ import {
   TextField,
 } from '@mui/material';
 import SaveIcon from '@mui/icons-material/Save';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import yaml from 'js-yaml';
 import { useTranslation } from 'react-i18next';
 import { TARGET_PLATFORMS } from '@subscript/core';
@@ -21,6 +22,7 @@ import { localDb } from '../services/localDb.js';
 import AppDialog from './AppDialog.jsx';
 import DialogHeader from './DialogHeader.jsx';
 import CodeEditor from './CodeEditor.jsx';
+import CodeWorkspaceDialog from './CodeWorkspaceDialog.jsx';
 import VersionRangeInput from './VersionRangeInput.jsx';
 import LabelEditor from './LabelEditor.jsx';
 import RemoteCacheFields from './RemoteCacheFields.jsx';
@@ -57,6 +59,7 @@ export default function OverrideFormDialog({
   const [cacheKey, setCacheKey] = useState('');
   const [labels, setLabels] = useState({});
   const [contentText, setContentText] = useState(OVERRIDE_TEMPLATES.js);
+  const [ideOpen, setIdeOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -232,12 +235,25 @@ export default function OverrideFormDialog({
               disabled={isAnon}
             />
           ) : (
-            <CodeEditor
-              value={contentText}
-              onChange={setContentText}
-              language={format === 'js' ? 'javascript' : format}
-              readOnly={isAnon}
-            />
+            <Stack spacing={1}>
+              <Stack direction="row" justifyContent="flex-end">
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<OpenInNewIcon fontSize="small" />}
+                  onClick={() => setIdeOpen(true)}
+                >
+                  {t('scripts.openEditor')}
+                </Button>
+              </Stack>
+              <CodeEditor
+                value={contentText}
+                onChange={setContentText}
+                language={format === 'js' ? 'javascript' : format}
+                ideKind={format === 'js' ? 'override' : ''}
+                readOnly={isAnon}
+              />
+            </Stack>
           )}
 
           {!isAnon && (
@@ -255,6 +271,18 @@ export default function OverrideFormDialog({
           </Button>
         </DialogActions>
       )}
+
+      <CodeWorkspaceDialog
+        open={ideOpen}
+        onClose={() => setIdeOpen(false)}
+        mode="override"
+        language={format === 'js' ? 'javascript' : format}
+        value={contentText}
+        defaultTemplate={OVERRIDE_TEMPLATES[format] || OVERRIDE_TEMPLATES.js}
+        title={name ? `${t('overrides.editOverride')} · ${name}` : t('scripts.editorWorkspaceTitle')}
+        readOnly={isAnon}
+        onApply={(nextText) => setContentText(nextText)}
+      />
     </AppDialog>
   );
 }

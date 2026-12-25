@@ -6,7 +6,9 @@
 
 import yaml from 'js-yaml';
 import { getProtocolModule } from './protocols/index.js';
-import { validateAndNormalizeNode } from './schema.js';
+import { toInternalNode, validateAndNormalizeNode } from './schema.js';
+
+export const SUBSCRIPTION_FORMATS = ['mihomo', 'sing-box', 'uri', 'internal'];
 
 function decodeBase64Flexible(str) {
   const cleaned = String(str || '').trim().replace(/-/g, '+').replace(/_/g, '/');
@@ -247,6 +249,167 @@ export function parseMihomoNode(obj) {
 }
 
 /**
+ * Parse a Sing-box config, outbound/endpoint array, single object, or raw JSON string
+ * into internal canonical nodes (`{ name, type, config, overrides, anonymousOverrides, nodeMeta }`).
+ * Designed for use by `lib.createSingBox().parse(...)` inside subscription scripts.
+ */
+export function parseSingBoxNodes(input) {
+  let raw = input;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    raw = JSON.parse(trimmed);
+  }
+  if (!raw || typeof raw !== 'object') return [];
+  const list = Array.isArray(raw)
+    ? raw
+    : raw.outbounds || raw.endpoints
+      ? [...(raw.outbounds || []), ...(raw.endpoints || [])]
+      : [raw];
+
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || !item.type) continue;
+    const candidate = parseSingBoxNode(item);
+    if (!candidate) continue;
+    const res = validateAndNormalizeNode(candidate);
+    if (res.valid) out.push(toInternalNode(res.node));
+  }
+  return out;
+}
+
+/**
+ * Parse a Mihomo config, proxies array, single object, or raw YAML string
+ * into internal canonical nodes (`{ name, type, config, overrides, anonymousOverrides, nodeMeta }`).
+ * Designed for use by `lib.createMihomo().parse(...)` inside subscription scripts.
+ */
+export function parseMihomoNodes(input) {
+  let raw = input;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    raw = yaml.load(trimmed);
+  }
+  if (!raw || typeof raw !== 'object') return [];
+  const list = Array.isArray(raw)
+    ? raw
+    : raw.proxies || raw['proxy-groups']
+      ? [...(raw.proxies || []), ...(raw['proxy-groups'] || [])]
+      : [raw];
+
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || !item.type) continue;
+    const candidate = parseMihomoNode(item);
+    if (!candidate) continue;
+    const res = validateAndNormalizeNode(candidate);
+    if (res.valid) out.push(toInternalNode(res.node));
+  }
+  return out;
+}
+
+/**
+ * Detect the upstream subscription format from raw text content.
+ * Returns one of `'mihomo' | 'sing-box' | 'uri' | 'internal'`, or `''` if unrecognized
+ * (in which case the caller should prompt the user to select a format manually).
+ */
+export function detectSubscriptionFormat(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return '';
+
+  // 1. JSON detection: SubScript internal format vs Sing-box JSON
+  if (text.startsWith('{') || text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text);
+      const internalCandidates = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.nodes)
+          ? parsed.nodes
+          : [parsed];
+      if (
+        internalCandidates.length > 0 &&
+        internalCandidates.every((item) => isInternalNodeObject(item))
+      ) {
+        return 'internal';
+      }
+      if (parsed && typeof parsed === 'object') {
+        if (Array.isArray(parsed.outbounds) || Array.isArray(parsed.endpoints)) {
+          return 'sing-box';
+        }
+        if (Array.isArray(parsed.proxies) || Array.isArray(parsed['proxy-groups'])) {
+          return 'mihomo';
+        }
+        const arr = Array.isArray(parsed) ? parsed : [parsed];
+        if (arr.some((item) => item && typeof item === 'object' && item.type && parseSingBoxNode(item))) {
+          return 'sing-box';
+        }
+      }
+    } catch {
+      // Not valid JSON; continue checking URI & YAML
+    }
+  }
+
+  // 2. Proxy URI list (plain or single/multiline base64 encoded)
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const hasUriScheme = (arr) =>
+    arr.some((l) => /^(ss|vmess|vless|trojan|hysteria2|hy2|tuic|socks5?|https?):\/\//i.test(l));
+
+  if (hasUriScheme(lines)) {
+    return 'uri';
+  }
+
+  const compactB64 = lines.join('');
+  if (compactB64.length >= 16 && /^[A-Za-z0-9+/=_-]+$/.test(compactB64)) {
+    try {
+      const decoded = decodeBase64Flexible(compactB64).trim();
+      const decodedLines = decoded
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (hasUriScheme(decodedLines)) {
+        return 'uri';
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // 3. Mihomo / Clash YAML
+  try {
+    const parsed = yaml.load(text);
+    if (parsed && typeof parsed === 'object') {
+      if (Array.isArray(parsed.proxies) || Array.isArray(parsed['proxy-groups'])) {
+        return 'mihomo';
+      }
+      if (Array.isArray(parsed.outbounds) || Array.isArray(parsed.endpoints)) {
+        return 'sing-box';
+      }
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      if (
+        list.length > 0 &&
+        list.some(
+          (item) =>
+            item &&
+            typeof item === 'object' &&
+            typeof item.type === 'string' &&
+            (item.name || item.server) &&
+            parseMihomoNode(item),
+        )
+      ) {
+        return 'mihomo';
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return '';
+}
+
+/**
  * Detect whether a parsed JSON/YAML object looks like SubScript's internal canonical node format
  * (`{ name, type, config, overrides?, anonymousOverrides?, nodeMeta? }`).
  */
@@ -381,13 +544,14 @@ export function parseImportText(rawText, options = {}) {
     const hasUriScheme = (lines) =>
       lines.some((l) => /^(ss|vmess|vless|trojan|hysteria2|hy2|tuic|socks5?|https?):\/\//i.test(l));
 
+    const compactB64 = candidateLines.join('');
     if (
       !hasUriScheme(candidateLines) &&
-      candidateLines.length === 1 &&
-      /^[A-Za-z0-9+/=_-]+$/.test(candidateLines[0])
+      compactB64.length >= 16 &&
+      /^[A-Za-z0-9+/=_-]+$/.test(compactB64)
     ) {
       try {
-        const decodedLines = decodeBase64Flexible(candidateLines[0])
+        const decodedLines = decodeBase64Flexible(compactB64)
           .split(/\r?\n/)
           .map((l) => l.trim())
           .filter(Boolean);
