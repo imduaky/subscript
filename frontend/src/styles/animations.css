@@ -1,0 +1,91 @@
+/* Smooth transition, micro-animation, and tactile drag-and-drop insertion primitives */
+.subscript-fade-in {
+  animation: subscriptFadeSlide 220ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes subscriptFadeSlide {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Tactile sortable list item with smooth insertion-shift & drop confirmation animation */
+.subscript-dnd-item {
+  position: relative;
+  transition:
+    transform 210ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 180ms ease,
+    box-shadow 180ms ease,
+    opacity 160ms ease;
+  will-change: transform;
+}
+
+.subscript-dnd-item.is-dragging {
+  opacity: 0.55;
+  transform: scale(1.015);
+  box-shadow: 0 6px 20px rgba(2, 136, 209, 0.22);
+  background-color: rgba(2, 136, 209, 0.08);
+  z-index: 4;
+}
+
+.subscript-dnd-item.is-drop-before::before,
+.subscript-dnd-item.is-drop-after::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 3px;
+  border-radius: 2px;
+  background-color: #0288d1;
+  box-shadow: 0 0 8px rgba(2, 136, 209, 0.55);
+  pointer-events: none;
+  z-index: 6;
+  animation: subscriptInsertLinePop 160ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.subscript-dnd-item.is-drop-before::before {
+  top: -1px;
+}
+
+.subscript-dnd-item.is-drop-after::after {
+  bottom: -1px;
+}
+
+.subscript-dnd-item.is-drop-before {
+  transform: translateY(4px);
+}
+
+.subscript-dnd-item.is-drop-after {
+  transform: translateY(-4px);
+}
+
+@keyframes subscriptInsertLinePop {
+  from {
+    opacity: 0;
+    transform: scaleX(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+.subscript-drop-flash {
+  animation: subscriptDropConfirm 650ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes subscriptDropConfirm {
+  0% {
+    background-color: rgba(2, 136, 209, 0.26);
+    transform: scale(1.01);
+  }
+  100% {
+    background-color: transparent;
+    transform: scale(1);
+  }
+}

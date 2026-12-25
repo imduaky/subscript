@@ -1,0 +1,137 @@
+/* Four-region full-viewport shell layout (Header | Toolbar / Sidebar+QuickBar | Full Main) */
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.subscript-grid-shell {
+  display: grid;
+  grid-template-columns: 252px minmax(0, 1fr);
+  grid-template-rows: 52px minmax(0, 1fr);
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  transition: grid-template-columns 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.subscript-grid-shell.is-collapsed {
+  grid-template-columns: 64px minmax(0, 1fr);
+}
+
+.subscript-shell-header {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px 0 14px;
+  border-right: 1px solid var(--sub-divider);
+  border-bottom: 1px solid var(--sub-divider);
+  overflow: hidden;
+}
+
+.subscript-grid-shell.is-collapsed .subscript-shell-header {
+  justify-content: center;
+  padding: 0;
+}
+
+.subscript-shell-toolbar {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--sub-divider);
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.subscript-shell-sidebar {
+  grid-column: 1;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--sub-divider);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.subscript-sidebar-nav {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.subscript-sidebar-quickbar {
+  flex-shrink: 0;
+  padding: 10px;
+  border-top: 1px solid var(--sub-divider);
+}
+
+.subscript-shell-main {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+@media (max-width: 900px) {
+  .subscript-grid-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 52px minmax(0, 1fr);
+  }
+  .subscript-shell-header {
+    display: none;
+  }
+  .subscript-shell-toolbar {
+    grid-column: 1;
+    padding: 0 10px;
+  }
+  .subscript-shell-sidebar {
+    display: none;
+  }
+  .subscript-shell-main {
+    grid-column: 1;
+  }
+}
+
+.subscript-mobile-hint {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  margin-top: 4px;
+  opacity: 0.78;
+}
+
+/* Suppress browser programmatic focus-visible ring on Modal/Dialog wrappers & FocusTrap sentinels */
+.MuiModal-root,
+.MuiModal-root:focus,
+.MuiModal-root:focus-visible,
+.MuiDialog-container,
+.MuiDialog-container:focus,
+.MuiDialog-container:focus-visible,
+.MuiDialog-paper,
+.MuiDialog-paper:focus,
+.MuiDialog-paper:focus-visible,
+[data-testid='sentinelStart'],
+[data-testid='sentinelEnd'] {
+  outline: none !important;
+}
+
+/* Password hover-reveal field: suppresses password managers while masking text until hover */
+.subscript-masked-input input {
+  -webkit-text-security: disc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.subscript-masked-input.revealed input {
+  -webkit-text-security: none;
+}

@@ -1,0 +1,22 @@
+/* CodeMirror 6 wrapper: expands naturally to fit full content and scrolls only past 80vh */
+.subscript-code-editor {
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  transition: border-color 150ms ease;
+}
+
+.subscript-code-editor:focus-within {
+  border-color: #0288d1;
+}
+
+.subscript-code-editor .cm-editor {
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  max-height: 80vh;
+}
+
+.subscript-code-editor .cm-scroller {
+  overflow: auto;
+  max-height: 80vh;
+}

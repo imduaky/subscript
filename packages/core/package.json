@@ -1,0 +1,20 @@
+{
+  "name": "@subscript/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./schema": "./src/schema.js",
+    "./parser": "./src/parser.js",
+    "./producers": "./src/producers/index.js",
+    "./cycle": "./src/cycle.js"
+  },
+  "scripts": {
+    "test": "node --test test/**/*.test.js"
+  },
+  "dependencies": {
+    "js-yaml": "^4.1.0"
+  }
+}

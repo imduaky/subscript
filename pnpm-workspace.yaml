@@ -1,0 +1,8 @@
+packages:
+  - '.'
+  - 'packages/*'
+  - 'frontend'
+
+allowBuilds:
+  isolated-vm: true
+  esbuild: true

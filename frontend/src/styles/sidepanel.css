@@ -1,0 +1,92 @@
+/* Multi-window floating side panel stack with smooth collapse/expand transitions */
+.subscript-dialog-workspace {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 1380px;
+  height: 100%;
+  padding: 16px;
+  pointer-events: none;
+  outline: none;
+}
+
+.subscript-dialog-workspace:focus,
+.subscript-dialog-workspace:focus-visible {
+  outline: none;
+}
+
+.subscript-side-stack {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 88vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  width: 0;
+  opacity: 0;
+  margin-right: 0;
+  transform: translateX(16px);
+  transition:
+    width 240ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 200ms ease,
+    margin-right 240ms cubic-bezier(0.2, 0, 0, 1),
+    transform 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.subscript-side-stack.has-panels {
+  width: 390px;
+  opacity: 1;
+  margin-right: 12px;
+  transform: translateX(0);
+}
+
+.subscript-side-window {
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  overflow: hidden;
+  flex-shrink: 0;
+  animation: subscriptPanelEnter 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.subscript-main-dialog-card {
+  pointer-events: auto;
+  width: min(820px, 100%);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  overflow: hidden;
+  transition: transform 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes subscriptPanelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Mobile full-screen dialog & sub-page transition */
+@media (max-width: 900px) {
+  .subscript-dialog-workspace {
+    padding: 0;
+    align-items: stretch;
+  }
+  .subscript-main-dialog-card {
+    width: 100%;
+    max-width: 100%;
+    height: 100%;
+    max-height: 100%;
+    border-radius: 0;
+  }
+  .subscript-side-stack {
+    display: none;
+  }
+}
