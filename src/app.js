@@ -5,7 +5,7 @@ import cors from '@fastify/cors';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 
-import { loadConfig } from './config.js';
+import { buildCorsOriginMatcher, loadConfig } from './config.js';
 import { buildFastifyLoggerOption } from './logger.js';
 import { createEncryptionLayer } from './crypto/encryption.js';
 import { createDatabase } from './db/database.js';
@@ -22,6 +22,7 @@ import { registerUserGroupRoutes } from './routes/userGroups.js';
 import { registerSubscriptionRoutes } from './routes/subscriptions.js';
 import { registerSourceRoutes } from './routes/sources.js';
 import { createSubscriptionScheduler } from './services/subscriptionScheduler.js';
+import { createGeoIpService } from './services/geoip.js';
 
 export async function createApp(configOverrides = {}) {
   const config = loadConfig(configOverrides);
@@ -45,15 +46,19 @@ export async function createApp(configOverrides = {}) {
   const app = Fastify({
     logger: loggerOption,
     bodyLimit: 5 * 1024 * 1024,
+    trustProxy: config.trustProxy,
   });
 
   await app.register(cors, {
-    origin: config.corsOrigin,
+    origin: buildCorsOriginMatcher(config.corsOrigin),
     credentials: true,
   });
   await app.register(cookie);
 
-  const deps = { db, auth, config, sourceFetchImpl: configOverrides.sourceFetchImpl };
+  const geoip = configOverrides.geoipService || createGeoIpService(config, app.log);
+  geoip.start();
+
+  const deps = { db, auth, config, geoip, sourceFetchImpl: configOverrides.sourceFetchImpl };
   registerAuthRoutes(app, deps);
   registerNodeRoutes(app, deps);
   registerGroupRoutes(app, deps);
@@ -85,8 +90,9 @@ export async function createApp(configOverrides = {}) {
 
   app.addHook('onClose', async () => {
     await scheduler.stop();
+    await geoip.stop();
     db.close();
   });
 
-  return { app, db, config, scheduler };
+  return { app, db, config, scheduler, geoip };
 }

@@ -29,6 +29,7 @@ import {
   parseBoundedInt,
   resolveOptionalLabels,
   resolveOwnerId,
+  serializeFastifyRequest,
 } from './helpers.js';
 
 function normalizeHeadersObj(raw) {
@@ -54,7 +55,7 @@ function validateFormatValue(rawFormat) {
   return { valid: true, format: fmt };
 }
 
-export function registerSourceRoutes(app, { db, auth, config, sourceFetchImpl }) {
+export function registerSourceRoutes(app, { db, auth, config, geoip = null, sourceFetchImpl }) {
   app.get('/api/sources', { preHandler: auth.requireAuth }, async (request) => {
     const sources = db.listAccessibleSubscriptionSources(request.user, { includeSecrets: false }).map((s) => ({
       ...s,
@@ -499,16 +500,18 @@ export function registerSourceRoutes(app, { db, auth, config, sourceFetchImpl })
         source: effectiveSource,
         user: request.user,
         db,
-        request: {
+        request: serializeFastifyRequest(request, {
           query: {},
           headers: userAgent ? { 'user-agent': String(userAgent) } : {},
-        },
+        }),
         audit,
         options: {
           memoryLimitMb: config.sandboxMemoryLimitMb,
           timeoutMs: config.sandboxTimeoutMs,
           bypassCache: Boolean(bypassCache),
           skipCache: !sourceId || rawContent !== undefined || scriptBinding !== undefined,
+          allowUserPrivateDns: Boolean(config.allowUserPrivateDns),
+          geoip,
         },
       });
       return {

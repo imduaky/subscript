@@ -8,10 +8,10 @@ export default function (content, { lib, platform }) {
   return nodes.map((n) => {
     if (n.name.includes("Disable")) {
       // label only accept string value
-      n.nodeMeta.label.Enabled = "false";
+      n.labels.Enabled = "false";
     }
     if (n.name.includes("香港")) {
-      n.nodeMeta.label.Location = "HKG";
+      n.labels.Location = "HKG";
     }
     return n;
   });

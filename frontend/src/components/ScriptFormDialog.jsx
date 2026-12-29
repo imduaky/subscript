@@ -58,7 +58,7 @@ export async function produce({ lib, config, user, secret, ua, prev, response, l
   subscribe: `export default function (content, { lib, platform, response, subscription, logger }) {
   let nodes = [];
   if (platform === "mihomo") {
-    const cfg = lib.yaml.safeLoad(content);
+    const cfg = lib.yaml.load(content);
     const mihomo = lib.createMihomo();
     nodes = mihomo.parse([...(cfg?.proxies || [])]);
   } else if (platform === "sing-box") {
@@ -70,7 +70,7 @@ export async function produce({ lib, config, user, secret, ua, prev, response, l
   }
   return nodes.map((n) => {
     if (n.name.includes("HK")) {
-      n.nodeMeta.label.Location = "HKG";
+      n.labels.Location = "HKG";
     }
     return n;
   });

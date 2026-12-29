@@ -47,7 +47,7 @@ const produce = ({
   /*省略参数*/
 }) => {
   const fetcher = lib.createGithubFetcher();
-  const cache = lib.createCache();
+  const cache = lib.cache.chain();
   cache
     .get("sing-box-config", () =>
       fetcher
@@ -72,7 +72,7 @@ const produce = ({
         .ret();
     })
     .catch((e) => {
-      response.writeCode(400);
+      response.code(400);
       response.write("get resources failed");
     })
     .then((content) => {

@@ -603,7 +603,7 @@ test('Owner UserGroup replaces static role and Pipelines enforce request vs over
 });
 
 test('partitioned Script Library, 4-kind Pipelines, default internal preview, subscription access logs, ip-geo, and token reset', async () => {
-  const { app } = await createTestServer();
+  const { app } = await createTestServer({ trustProxy: true });
   try {
     const setupRes = await app.inject({
       method: 'POST',
@@ -636,14 +636,15 @@ test('partitioned Script Library, 4-kind Pipelines, default internal preview, su
     assert.equal(previewRes.json().target, 'internal');
     const previewNode = previewRes.json().result.nodes[0];
     assert.deepEqual(Object.keys(previewNode).sort(), [
-      'anonymousOverrides',
       'config',
+      'labels',
       'name',
       'nodeMeta',
-      'overrides',
       'type',
     ]);
-    assert.equal(previewNode.nodeMeta.label.region, 'HKG');
+    assert.equal(previewNode.labels.region, 'HKG');
+    assert.deepEqual(previewNode.nodeMeta.overrides, {});
+    assert.deepEqual(previewNode.nodeMeta.anonymousOverrides, {});
 
     // Batch import of internal objects via POST /api/nodes/import preserves labels & overrides
     const batchImpRes = await app.inject({

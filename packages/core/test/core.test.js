@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SUPPORTED_NODE_TYPES,
+  toInternalNode,
   validateAndNormalizeNode,
   deepMerge,
   detectCycles,
@@ -380,14 +381,27 @@ test('Override Pipelines automatically route platform-specific overrides and toI
     },
   };
 
-  const sbOut = createSingBoxProducer({ version: '1.14.1' }).produce([node], {
+  const internal = toInternalNode(node);
+  assert.deepEqual(internal.labels, { region: 'HKG' });
+  assert.equal(internal.nodeMeta.id, 'n-route');
+  assert.equal(internal.nodeMeta.isPrivate, false);
+  assert.deepEqual(internal.nodeMeta.overrides, node.overrides);
+  assert.deepEqual(internal.nodeMeta.anonymousOverrides, {});
+  assert.equal(internal.overrides, undefined);
+  assert.equal(internal.anonymousOverrides, undefined);
+  assert.equal(internal.nodeMeta.label, undefined);
+  assert.equal(internal.ownerId, undefined);
+  assert.equal(internal.canEdit, undefined);
+  assert.equal(internal.sortOrder, undefined);
+
+  const sbOut = createSingBoxProducer({ version: '1.14.1' }).produce([internal], {
     enableOverride: true,
     overridesById,
     overridePipelinesById,
   });
   assert.equal(sbOut[0].routed, 'sb:sing-box');
 
-  const mhOut = createMihomoProducer({ version: '1.19.12' }).produce([node], {
+  const mhOut = createMihomoProducer({ version: '1.19.12' }).produce([internal], {
     enableOverride: true,
     overridesById,
     overridePipelinesById,
@@ -401,14 +415,21 @@ test('Parser directly imports SubScript internal objects (single & batch) preser
       name: 'Internal-HK',
       type: 'shadowsocks',
       config: { server: '1.1.1.1', server_port: 8388, method: 'aes-128-gcm', password: 'pw1' },
-      anonymousOverrides: { 'sing-box': { format: 'json', content: { routing_mark: 88 } } },
-      nodeMeta: { id: 'old-id', label: { region: 'HKG' }, notes: 'imported note' },
+      labels: { region: 'HKG' },
+      nodeMeta: {
+        id: 'old-id',
+        isPrivate: false,
+        notes: 'imported note',
+        overrides: { 'sing-box': 'ov-1' },
+        anonymousOverrides: { 'sing-box': { format: 'json', content: { routing_mark: 88 } } },
+      },
     },
     {
       name: 'Internal-SG',
       type: 'trojan',
       config: { server: '2.2.2.2', server_port: 443, password: 'pw2' },
-      nodeMeta: { label: { region: 'SGP' } },
+      labels: { region: 'SGP' },
+      nodeMeta: { overrides: {}, anonymousOverrides: {} },
     },
   ];
 
@@ -418,6 +439,7 @@ test('Parser directly imports SubScript internal objects (single & batch) preser
   assert.equal(autoRes.nodes[0].name, 'Internal-HK');
   assert.equal(autoRes.nodes[0].labels.region, 'HKG');
   assert.equal(autoRes.nodes[0].notes, 'imported note');
+  assert.equal(autoRes.nodes[0].overrides['sing-box'], 'ov-1');
   assert.equal(autoRes.nodes[0].anonymousOverrides['sing-box'].content.routing_mark, 88);
   assert.equal(autoRes.nodes[1].labels.region, 'SGP');
 
@@ -425,6 +447,32 @@ test('Parser directly imports SubScript internal objects (single & batch) preser
   const singleRes = parseImportText(JSON.stringify(internalBatch[0]), { format: 'internal' });
   assert.equal(singleRes.nodes.length, 1);
   assert.equal(singleRes.nodes[0].name, 'Internal-HK');
+});
+
+test('Legacy internal node shape ({ nodeMeta: { label }, overrides, anonymousOverrides }) remains backward-compatible on import and toInternalNode', () => {
+  const legacyObj = {
+    name: 'Legacy-HK',
+    type: 'shadowsocks',
+    config: { server: '1.1.1.1', server_port: 8388, method: 'aes-128-gcm', password: 'pw1' },
+    overrides: { 'sing-box': 'ov-legacy' },
+    anonymousOverrides: { 'sing-box': { format: 'json', content: { routing_mark: 77 } } },
+    nodeMeta: { id: 'legacy-id', label: { region: 'HKG' }, notes: 'legacy note' },
+  };
+
+  const imported = parseImportText(JSON.stringify(legacyObj));
+  assert.equal(imported.nodes.length, 1);
+  assert.deepEqual(imported.nodes[0].labels, { region: 'HKG' });
+  assert.equal(imported.nodes[0].notes, 'legacy note');
+  assert.equal(imported.nodes[0].overrides['sing-box'], 'ov-legacy');
+  assert.equal(imported.nodes[0].anonymousOverrides['sing-box'].content.routing_mark, 77);
+
+  const normalized = toInternalNode(legacyObj);
+  assert.deepEqual(normalized.labels, { region: 'HKG' });
+  assert.equal(normalized.nodeMeta.label, undefined);
+  assert.equal(normalized.overrides, undefined);
+  assert.equal(normalized.anonymousOverrides, undefined);
+  assert.equal(normalized.nodeMeta.overrides['sing-box'], 'ov-legacy');
+  assert.equal(normalized.nodeMeta.anonymousOverrides['sing-box'].content.routing_mark, 77);
 });
 
 test('detectSubscriptionFormat identifies mihomo, sing-box, uri (plain & multiline base64), internal, and unknown', () => {
@@ -470,26 +518,36 @@ proxies:
   assert.equal(detectSubscriptionFormat('this is completely unrecognized plain text 12345'), '');
 });
 
-test('createMihomoProducer().parse() and createSingBoxProducer().parse() return internal nodes with nodeMeta', () => {
+test('createMihomoProducer().parse() and createSingBoxProducer().parse() return internal nodes with top-level labels and overrides inside nodeMeta', () => {
   const mh = createMihomoProducer();
   const mhNodes = mh.parse([
-    { name: '香港节点', type: 'ss', server: '1.2.3.4', port: 443, cipher: 'aes-128-gcm', password: 'pw' },
+    { name: '香港节点', type: 'ss', server: '1.2.3.4', port: 443, cipher: 'aes-128-gcm', password: 'pw', 'custom-mh': 1 },
   ]);
   assert.equal(mhNodes.length, 1);
   assert.equal(mhNodes[0].name, '香港节点');
   assert.equal(mhNodes[0].type, 'shadowsocks');
-  assert.deepEqual(mhNodes[0].nodeMeta.label, {});
-  mhNodes[0].nodeMeta.label.Location = 'HKG';
-  assert.equal(mhNodes[0].nodeMeta.label.Location, 'HKG');
+  assert.deepEqual(mhNodes[0].labels, {});
+  assert.equal(mhNodes[0].nodeMeta.label, undefined);
+  assert.equal(mhNodes[0].overrides, undefined);
+  assert.equal(mhNodes[0].anonymousOverrides, undefined);
+  assert.deepEqual(mhNodes[0].nodeMeta.overrides, {});
+  assert.deepEqual(mhNodes[0].nodeMeta.anonymousOverrides.mihomo.content, { 'custom-mh': 1 });
+  mhNodes[0].labels.Location = 'HKG';
+  assert.equal(mhNodes[0].labels.Location, 'HKG');
 
   const sb = createSingBoxProducer();
   const sbNodes = sb.parse([
-    { type: 'trojan', tag: '香港 Trojan', server: '5.6.7.8', server_port: 443, password: 'pw' },
+    { type: 'trojan', tag: '香港 Trojan', server: '5.6.7.8', server_port: 443, password: 'pw', routing_mark: 99 },
   ]);
   assert.equal(sbNodes.length, 1);
   assert.equal(sbNodes[0].name, '香港 Trojan');
   assert.equal(sbNodes[0].type, 'trojan');
-  assert.deepEqual(sbNodes[0].nodeMeta.label, {});
+  assert.deepEqual(sbNodes[0].labels, {});
+  assert.equal(sbNodes[0].nodeMeta.label, undefined);
+  assert.equal(sbNodes[0].overrides, undefined);
+  assert.equal(sbNodes[0].anonymousOverrides, undefined);
+  assert.deepEqual(sbNodes[0].nodeMeta.overrides, {});
+  assert.deepEqual(sbNodes[0].nodeMeta.anonymousOverrides['sing-box'].content, { routing_mark: 99 });
 });
 
 test('Release channels (stable/testing) and 2-year cutoff policy for Sing-box and Mihomo', () => {

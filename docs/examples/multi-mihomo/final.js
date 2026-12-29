@@ -23,11 +23,11 @@ const produce = ({
   /*省略参数*/
 }) => {
   if (prev.test !== "pass") {
-    response.writeCode(500);
+    response.code(500);
     response.write("test failed");
     return null;
   }
   if (config.enable_format)
-    response.write(lib.YAML.safeDump(prev.proxies, null, 2));
-  else response.write(lib.YAML.safeDump(prev.proxies));
+    response.write(lib.yaml.dump(prev.proxies, { indent: 2 }));
+  else response.write(lib.yaml.dump(prev.proxies));
 };

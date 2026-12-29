@@ -16,9 +16,10 @@ import {
   resolveOwnerId,
   resolveOptionalLabels,
   resolveCacheKeyPair,
+  serializeFastifyRequest,
 } from './helpers.js';
 
-export function registerScriptRoutes(app, { db, auth, config }) {
+export function registerScriptRoutes(app, { db, auth, config, geoip = null }) {
   app.get('/api/scripts', { preHandler: auth.requireAuth }, async (request) => {
     const includeAnonymous =
       request.query?.includeAnonymous === 'true' || request.query?.includeAnonymous === '1';
@@ -389,15 +390,18 @@ export function registerScriptRoutes(app, { db, auth, config }) {
         scripts: scriptsToRun,
         user: request.user,
         db,
-        request: {
+        request: serializeFastifyRequest(request, {
           query,
           headers: { 'user-agent': request.headers['user-agent'] || '', ...headers },
-        },
+        }),
         savedConfigValues: configValues,
         options: {
+          pipelineId: pipeline?.id || pipelineId || '',
           memoryLimitMb: config.sandboxMemoryLimitMb,
           timeoutMs: config.sandboxTimeoutMs,
           securityAudit: Boolean(securityAudit),
+          allowUserPrivateDns: Boolean(config.allowUserPrivateDns),
+          geoip,
         },
       });
     } catch (err) {
@@ -436,6 +440,8 @@ export function registerScriptRoutes(app, { db, auth, config }) {
           options: {
             memoryLimitMb: config.sandboxMemoryLimitMb,
             timeoutMs: Math.min(config.sandboxTimeoutMs, 10000),
+            allowUserPrivateDns: Boolean(config.allowUserPrivateDns),
+            geoip,
           },
         });
         return { ...res, durationMs: Date.now() - start };
@@ -462,6 +468,8 @@ export function registerScriptRoutes(app, { db, auth, config }) {
           options: {
             memoryLimitMb: config.sandboxMemoryLimitMb,
             timeoutMs: Math.min(config.sandboxTimeoutMs, 10000),
+            allowUserPrivateDns: Boolean(config.allowUserPrivateDns),
+            geoip,
           },
         });
         return { nodes: filtered, logs: audit.logs, durationMs: Date.now() - start };
@@ -482,6 +490,8 @@ export function registerScriptRoutes(app, { db, auth, config }) {
           options: {
             memoryLimitMb: config.sandboxMemoryLimitMb,
             timeoutMs: Math.min(config.sandboxTimeoutMs, 10000),
+            allowUserPrivateDns: Boolean(config.allowUserPrivateDns),
+            geoip,
           },
         });
         return { ...res, durationMs: Date.now() - start };

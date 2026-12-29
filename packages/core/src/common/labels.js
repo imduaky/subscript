@@ -150,9 +150,9 @@ export function normalizeLabels(raw) {
  */
 function extractItemLabels(item) {
   if (!item || typeof item !== 'object') return {};
+  if (item.labels && typeof item.labels === 'object') return item.labels;
   if (item.nodeMeta?.label && typeof item.nodeMeta.label === 'object') return item.nodeMeta.label;
   if (item.nodeMeta?.labels && typeof item.nodeMeta.labels === 'object') return item.nodeMeta.labels;
-  if (item.labels && typeof item.labels === 'object') return item.labels;
   return {};
 }
 

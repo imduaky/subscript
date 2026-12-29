@@ -160,7 +160,9 @@ export function collectOrderedOverrideSpecsForNode(
   const specs = [];
   if (!rawNode || !targetPlatform) return specs;
 
-  const anonEntry = rawNode.anonymousOverrides?.[targetPlatform];
+  const anonEntry =
+    rawNode.nodeMeta?.anonymousOverrides?.[targetPlatform] ??
+    rawNode.anonymousOverrides?.[targetPlatform];
   const anonList = Array.isArray(anonEntry) ? anonEntry : anonEntry ? [anonEntry] : [];
   for (const item of anonList) {
     if (item) specs.push(item);
@@ -168,7 +170,7 @@ export function collectOrderedOverrideSpecsForNode(
 
   specs.push(
     ...expandOverrideBinding(
-      rawNode.overrides?.[targetPlatform],
+      rawNode.nodeMeta?.overrides?.[targetPlatform] ?? rawNode.overrides?.[targetPlatform],
       overridesById,
       overridePipelinesById,
       targetPlatform,
@@ -208,7 +210,7 @@ export function applyNodeOverrides(convertedNode, rawNode, ctx) {
     targetPlatform: ctx.target,
     target: ctx.target,
     version: ctx.version,
-    labels: frozenRaw?.nodeMeta?.label || {},
+    labels: frozenRaw?.labels || frozenRaw?.nodeMeta?.label || {},
   };
 
   const orderedSpecs = collectOrderedOverrideSpecsForNode(

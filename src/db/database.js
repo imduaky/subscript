@@ -1085,6 +1085,15 @@ export function createDatabase(dbPath, encryption, options = {}) {
     return Number(res.changes || 0);
   };
 
+  const clearCacheByPrefix = (prefix) => {
+    if (!prefix) return 0;
+    const escaped = String(prefix).replace(/[\\%_]/g, '\\$&');
+    const res = db
+      .prepare(`DELETE FROM cache_entries WHERE cache_key LIKE ? ESCAPE '\\'`)
+      .run(`${escaped}%`);
+    return Number(res.changes || 0);
+  };
+
   const getEncryptedCache = (cacheKey) => {
     const cipher = getCache(cacheKey);
     if (cipher === null) return null;
@@ -1140,6 +1149,7 @@ export function createDatabase(dbPath, encryption, options = {}) {
     getEncryptedCache,
     setEncryptedCache,
     clearCache,
+    clearCacheByPrefix,
     clearSubscriptionSourceCache,
     close() {
       db.close();

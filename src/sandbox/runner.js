@@ -14,6 +14,7 @@
  *   (single scripts and anonymous scripts are wrapped in anonymous Pipelines).
  */
 
+import fs from 'node:fs';
 import crypto from 'node:crypto';
 import ivm from 'isolated-vm';
 import yaml from 'js-yaml';
@@ -45,9 +46,15 @@ import {
   deepMerge,
 } from '@subscript/core';
 import { transformUserScript } from './esm-transform.js';
-import { safeFetchText } from './ssrf.js';
+import { isPrivateOrReservedIp, safeFetchText } from './ssrf.js';
+import { parseResolverSpec, resolveDnsQuery } from './resolver.js';
 import { resolveScriptSource, resolveOverrideSpec } from './remoteScript.js';
-import { isOwnerUser } from '../routes/helpers.js';
+import { isOwnerUser, serializeFastifyRequest } from '../routes/helpers.js';
+
+const SANDBOX_LIBS_BUNDLE_CODE = fs.readFileSync(
+  new URL('./generated/sandbox-libs.bundle.js', import.meta.url),
+  'utf8',
+);
 
 const SANDBOX_BOOTSTRAP_CODE = `
 (function initSubScriptRuntime() {
@@ -120,7 +127,7 @@ const SANDBOX_BOOTSTRAP_CODE = `
         targetPlatform,
         target: targetPlatform,
         version,
-        labels: immutableRaw?.nodeMeta?.label || {},
+        labels: immutableRaw?.labels || immutableRaw?.nodeMeta?.label || {},
       };
       for (const step of item.steps || []) {
         if (current === null) break;
@@ -194,51 +201,203 @@ const SANDBOX_BOOTSTRAP_CODE = `
     };
   }
 
-  function createCache(optsOrTtl = {}) {
-    const defaultTtlSec =
-      typeof optsOrTtl === 'number' ? optsOrTtl : Number(optsOrTtl?.ttl || 300);
-    const tasks = [];
-    const chain = {
-      get(key, loader, getOpts = {}) {
-        const ttlSec =
-          typeof getOpts === 'number' ? getOpts : Number(getOpts?.ttl || defaultTtlSec);
-        tasks.push({ key: String(key), loader, ttlSec });
-        return chain;
-      },
-      async resolve() {
-        const result = {};
-        for (const task of tasks) {
-          const cached = await __call('cacheGet', task.key);
-          if (cached !== null && cached !== undefined) {
-            result[task.key] = cached;
-            continue;
-          }
-          if (typeof task.loader === 'function') {
-            const loaded = await task.loader();
-            if (loaded !== null && loaded !== undefined) {
-              const textVal = typeof loaded === 'string' ? loaded : JSON.stringify(loaded);
-              await __call('cacheSet', task.key, textVal, task.ttlSec);
-              result[task.key] = textVal;
-            } else {
-              result[task.key] = null;
-            }
-          } else {
-            result[task.key] = null;
-          }
+  function encodeCacheValue(val) {
+    return JSON.stringify({ __subCacheV1: true, data: val });
+  }
+
+  function decodeCacheValue(raw) {
+    if (raw === null || raw === undefined) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed.__subCacheV1 === true) {
+        return parsed.data;
+      }
+    } catch {
+      // Plain text entry (e.g. remote script public cache)
+    }
+    return raw;
+  }
+
+  function parseTtlSeconds(optsOrTtl, fallbackSec) {
+    if (typeof optsOrTtl === 'number' && Number.isFinite(optsOrTtl)) {
+      return Math.max(1, Math.floor(optsOrTtl));
+    }
+    if (optsOrTtl && typeof optsOrTtl === 'object' && optsOrTtl.ttl !== undefined) {
+      const n = Number(optsOrTtl.ttl);
+      if (Number.isFinite(n)) return Math.max(1, Math.floor(n));
+    }
+    return Math.max(1, Math.floor(Number(fallbackSec || 300)));
+  }
+
+  function buildGlobalCacheApi() {
+    const defaultTtlSec = 300;
+    const api = {
+      async get(key, loader, optsOrTtl) {
+        const k = String(key);
+        const cached = await __call('cacheGet', 'global', '', k);
+        if (cached !== null && cached !== undefined) {
+          return decodeCacheValue(cached);
         }
-        return result;
+        if (typeof loader === 'function') {
+          const loaded = await loader();
+          if (loaded !== null && loaded !== undefined) {
+            const ttlSec = parseTtlSeconds(optsOrTtl, defaultTtlSec);
+            await __call('cacheSet', 'global', '', k, encodeCacheValue(loaded), ttlSec);
+            return loaded;
+          }
+          return null;
+        }
+        return null;
       },
-      then(onFulfilled, onRejected) {
-        return chain.resolve().then(onFulfilled, onRejected);
+      async set(key, value, optsOrTtl) {
+        const ttlSec = parseTtlSeconds(optsOrTtl, defaultTtlSec);
+        return Boolean(
+          await __call('cacheSet', 'global', '', String(key), encodeCacheValue(value), ttlSec),
+        );
       },
-      catch(onRejected) {
-        return chain.resolve().catch(onRejected);
+      async has(key) {
+        const cached = await __call('cacheGet', 'global', '', String(key));
+        return cached !== null && cached !== undefined;
+      },
+      async delete(key) {
+        return Boolean(await __call('cacheDelete', 'global', '', String(key)));
+      },
+      del(key) {
+        return api.delete(key);
+      },
+      chain(optsOrTtl = {}) {
+        const chainDefaultTtl = parseTtlSeconds(optsOrTtl, defaultTtlSec);
+        const tasks = [];
+        const chainObj = {
+          get(key, loader, getOpts) {
+            tasks.push({ key: String(key), loader, ttlSec: parseTtlSeconds(getOpts, chainDefaultTtl) });
+            return chainObj;
+          },
+          async resolve() {
+            const result = {};
+            for (const task of tasks) {
+              result[task.key] = await api.get(task.key, task.loader, task.ttlSec);
+            }
+            return result;
+          },
+          then(onFulfilled, onRejected) {
+            return chainObj.resolve().then(onFulfilled, onRejected);
+          },
+          catch(onRejected) {
+            return chainObj.resolve().catch(onRejected);
+          },
+        };
+        return chainObj;
       },
     };
-    return chain;
+    return api;
+  }
+
+  function createResolver(address, opts = {}) {
+    const spec = JSON.parse(
+      __callSync('parseResolverSpec', String(address ?? ''), JSON.stringify(opts || {})),
+    );
+    const specJson = JSON.stringify(spec);
+    return {
+      type: spec.type,
+      address: spec.address,
+      host: spec.host,
+      port: spec.port,
+      path: spec.path || '',
+      timeout: spec.timeout,
+      subnet: spec.subnet || '',
+      cache: spec.cache !== false,
+      r(domain, queryOpts = {}) {
+        return __call('dnsResolve', specJson, String(domain || ''), 'BOTH', JSON.stringify(queryOpts || {}));
+      },
+      rA(domain, queryOpts = {}) {
+        return __call('dnsResolve', specJson, String(domain || ''), 'A', JSON.stringify(queryOpts || {}));
+      },
+      rAAAA(domain, queryOpts = {}) {
+        return __call('dnsResolve', specJson, String(domain || ''), 'AAAA', JSON.stringify(queryOpts || {}));
+      },
+    };
   }
 
   function buildRuntimeContext(input, requestUa) {
+    let hookCacheCounter = 0;
+
+    function createCache(namespaceOrOpts = {}, maybeOpts = {}) {
+      let namespace = '';
+      let opts = {};
+      if (typeof namespaceOrOpts === 'string') {
+        namespace = namespaceOrOpts.trim();
+        opts = maybeOpts && typeof maybeOpts === 'object' ? maybeOpts : {};
+      } else if (typeof namespaceOrOpts === 'number') {
+        opts = { ttl: namespaceOrOpts };
+      } else if (namespaceOrOpts && typeof namespaceOrOpts === 'object') {
+        opts = namespaceOrOpts;
+        namespace = String(opts.namespace || opts.name || '').trim();
+      }
+      const hookIdx = hookCacheCounter++;
+      const resolvedNamespace = namespace || 'hook_' + hookIdx;
+      const scope = opts.scope === 'pipeline' ? 'pipeline' : 'script';
+      const defaultTtlSec = parseTtlSeconds(opts, 300);
+
+      const cache = {
+        namespace: resolvedNamespace,
+        scope,
+        defaultTtl: defaultTtlSec,
+        async get(key, loader, optsOrTtl) {
+          const k = String(key);
+          const cached = await __call('cacheGet', scope, resolvedNamespace, k);
+          if (cached !== null && cached !== undefined) {
+            return decodeCacheValue(cached);
+          }
+          if (typeof loader === 'function') {
+            const loaded = await loader();
+            if (loaded !== null && loaded !== undefined) {
+              const ttlSec = parseTtlSeconds(optsOrTtl, defaultTtlSec);
+              await __call(
+                'cacheSet',
+                scope,
+                resolvedNamespace,
+                k,
+                encodeCacheValue(loaded),
+                ttlSec,
+              );
+              return loaded;
+            }
+            return null;
+          }
+          return null;
+        },
+        async set(key, value, optsOrTtl) {
+          const ttlSec = parseTtlSeconds(optsOrTtl, defaultTtlSec);
+          return Boolean(
+            await __call(
+              'cacheSet',
+              scope,
+              resolvedNamespace,
+              String(key),
+              encodeCacheValue(value),
+              ttlSec,
+            ),
+          );
+        },
+        async has(key) {
+          const cached = await __call('cacheGet', scope, resolvedNamespace, String(key));
+          return cached !== null && cached !== undefined;
+        },
+        async delete(key) {
+          return Boolean(await __call('cacheDelete', scope, resolvedNamespace, String(key)));
+        },
+        del(key) {
+          return cache.delete(key);
+        },
+        async clear() {
+          return Number(await __call('cacheClear', scope, resolvedNamespace));
+        },
+      };
+      return cache;
+    }
+
+    const globalCache = buildGlobalCacheApi();
     const logger = {
       info(...args) { __callSync('log', 'info', JSON.stringify(args)); },
       warn(...args) { __callSync('log', 'warn', JSON.stringify(args)); },
@@ -309,9 +468,9 @@ const SANDBOX_BOOTSTRAP_CODE = `
       },
       match(labelsOrItem, selector) {
         const labels =
+          labelsOrItem?.labels ||
           labelsOrItem?.nodeMeta?.label ||
           labelsOrItem?.nodeMeta?.labels ||
-          labelsOrItem?.labels ||
           labelsOrItem ||
           {};
         return Boolean(
@@ -362,18 +521,152 @@ const SANDBOX_BOOTSTRAP_CODE = `
       },
     };
 
-    const yamlApi = {
-      safeDump(data, opts = {}) {
-        return __callSync('yamlDump', JSON.stringify(data), JSON.stringify(opts || {}));
+    const bundledLibs = globalThis.__SUBSCRIPT_LIBS || {};
+    const yamlApi = bundledLibs.yaml || {};
+    const jsoncApi = bundledLibs.jsonc || {};
+    const regionApi = bundledLibs.region || {};
+
+    const ipAddressLib = bundledLibs.ipAddress || {};
+    const cidrToolsLib = bundledLibs.cidrTools || {};
+    const { Address4, Address6, AddressError, v6 } = ipAddressLib;
+
+    function parseIpAddress(raw) {
+      const s = String(raw || '').trim();
+      if (Address4 && Address4.isValid(s)) return new Address4(s);
+      if (Address6 && Address6.isValid(s)) return new Address6(s);
+      throw new (AddressError || Error)('Invalid IP or CIDR address: ' + s);
+    }
+
+    function computeCidrInfo(raw) {
+      const addr = parseIpAddress(raw);
+      const isV4 = addr instanceof Address4;
+      const start = addr.startAddress().address;
+      const end = addr.endAddress().address;
+      const prefixLength = addr.subnetMask;
+      const bits = isV4 ? 32 : 128;
+      const hostBits = bits - prefixLength;
+      const size = hostBits <= 53 ? Math.pow(2, hostBits) : (1n << BigInt(hostBits)).toString();
+      return {
+        version: isV4 ? 4 : 6,
+        address: addr.addressMinusSuffix,
+        cidr: start + '/' + prefixLength,
+        network: start,
+        start,
+        end,
+        prefixLength,
+        subnetMask: addr.subnet,
+        size,
+      };
+    }
+
+    const ipApi = {
+      Address4,
+      Address6,
+      AddressError,
+      v6,
+      ...cidrToolsLib,
+      parse: parseIpAddress,
+      isValid(raw) {
+        const s = String(raw || '').trim();
+        return Boolean((Address4 && Address4.isValid(s)) || (Address6 && Address6.isValid(s)));
       },
-      dump(data, opts = {}) {
-        return __callSync('yamlDump', JSON.stringify(data), JSON.stringify(opts || {}));
+      isV4(raw) {
+        return Boolean(Address4 && Address4.isValid(String(raw || '').trim()));
       },
-      safeLoad(str) {
-        return JSON.parse(__callSync('yamlLoad', String(str || '')));
+      isV6(raw) {
+        return Boolean(Address6 && Address6.isValid(String(raw || '').trim()));
       },
-      load(str) {
-        return JSON.parse(__callSync('yamlLoad', String(str || '')));
+      isPrivate(raw) {
+        return Boolean(__callSync('isPrivateIp', String(raw || '')));
+      },
+      cidr: computeCidrInfo,
+      inCidr(ipStr, cidrStr) {
+        try {
+          const ipAddr = parseIpAddress(ipStr);
+          const netAddr = parseIpAddress(cidrStr);
+          if ((ipAddr instanceof Address4) !== (netAddr instanceof Address4)) return false;
+          return ipAddr.isInSubnet(netAddr);
+        } catch {
+          return false;
+        }
+      },
+      country(ipStr) {
+        const res = __callSync('geoipCountry', String(ipStr || ''));
+        return res || null;
+      },
+      geo(ipStr) {
+        const raw = __callSync('geoipLookup', String(ipStr || ''));
+        return raw ? JSON.parse(raw) : null;
+      },
+    };
+
+    const cryptoApi = {
+      hash(algorithm, data, encoding = 'hex') {
+        return String(__callSync('cryptoHash', String(algorithm || 'sha256'), String(data ?? ''), String(encoding || 'hex')));
+      },
+      md5(data, encoding = 'hex') {
+        return String(__callSync('cryptoHash', 'md5', String(data ?? ''), String(encoding || 'hex')));
+      },
+      sha1(data, encoding = 'hex') {
+        return String(__callSync('cryptoHash', 'sha1', String(data ?? ''), String(encoding || 'hex')));
+      },
+      sha256(data, encoding = 'hex') {
+        return String(__callSync('cryptoHash', 'sha256', String(data ?? ''), String(encoding || 'hex')));
+      },
+      sha512(data, encoding = 'hex') {
+        return String(__callSync('cryptoHash', 'sha512', String(data ?? ''), String(encoding || 'hex')));
+      },
+      hmac(algorithm, key, data, encoding = 'hex') {
+        return String(
+          __callSync(
+            'cryptoHmac',
+            String(algorithm || 'sha256'),
+            String(key ?? ''),
+            String(data ?? ''),
+            String(encoding || 'hex'),
+          ),
+        );
+      },
+      randomBytes(size = 16, encoding = 'hex') {
+        return String(__callSync('cryptoRandomBytes', Number(size || 16), String(encoding || 'hex')));
+      },
+      uuid: uuidFn,
+      uuidv4: uuidFn,
+      uuidv5(name, namespace = 'dns') {
+        return String(__callSync('cryptoUuidV5', String(name ?? ''), String(namespace || 'dns')));
+      },
+      base64UrlEncode(str) {
+        return String(__callSync('base64UrlEncode', String(str ?? '')));
+      },
+      base64UrlDecode(str) {
+        return String(__callSync('base64UrlDecode', String(str ?? '')));
+      },
+      hexEncode(str) {
+        return String(__callSync('hexEncode', String(str ?? '')));
+      },
+      hexDecode(str) {
+        return String(__callSync('hexDecode', String(str ?? '')));
+      },
+    };
+
+    const urlApi = {
+      parse(urlStr, base) {
+        return JSON.parse(__callSync('urlParse', String(urlStr ?? ''), base !== undefined ? String(base) : ''));
+      },
+      format(parts) {
+        return String(__callSync('urlFormat', JSON.stringify(parts ?? {})));
+      },
+      parseQuery(qs) {
+        return JSON.parse(__callSync('urlParseQuery', String(qs ?? '')));
+      },
+      stringifyQuery(obj) {
+        return String(__callSync('urlStringifyQuery', JSON.stringify(obj ?? {})));
+      },
+      encode(str) {
+        return encodeURIComponent(String(str ?? ''));
+      },
+      decode(str) {
+        return decodeURIComponent(String(str ?? ''));
       },
     };
 
@@ -422,7 +715,7 @@ const SANDBOX_BOOTSTRAP_CODE = `
               targetPlatform: target,
               target,
               version: resolvedVersion,
-              labels: current?.nodeMeta?.label || current?.labels || {},
+              labels: current?.labels || current?.nodeMeta?.label || {},
             });
             if (next === null) {
               current = null;
@@ -501,10 +794,16 @@ const SANDBOX_BOOTSTRAP_CODE = `
       ua: uaApi,
       semver,
       yaml: yamlApi,
+      jsonc: jsoncApi,
+      ip: ipApi,
+      region: regionApi,
+      crypto: cryptoApi,
+      url: urlApi,
       uuid: uuidFn,
       label: labelApi,
       search: searchApi,
       base64: base64Api,
+      cache: globalCache,
       merge(a, b) {
         return JSON.parse(__callSync('deepMerge', JSON.stringify(a ?? {}), JSON.stringify(b ?? {})));
       },
@@ -523,6 +822,7 @@ const SANDBOX_BOOTSTRAP_CODE = `
           ),
         );
       },
+      createResolver,
       createGithubFetcher,
       createHttpFetcher: createHTTPFetcher,
       createCache,
@@ -573,32 +873,114 @@ const SANDBOX_BOOTSTRAP_CODE = `
       statusCode: 200,
       statusSet: false,
       headers: {},
+      removedHeaders: [],
       chunks: [],
+      replacedBody: false,
       written: false,
     };
 
     const response = {
-      writeCode(code) {
+      get statusCode() {
+        return responseState.statusCode;
+      },
+      set statusCode(code) {
         responseState.statusCode = Number(code || 200);
         responseState.statusSet = true;
       },
-      setHeader(name, value) {
-        responseState.headers[String(name)] = String(value);
+      code(statusCode) {
+        responseState.statusCode = Number(statusCode || 200);
+        responseState.statusSet = true;
+        return response;
+      },
+      status(statusCode) {
+        return response.code(statusCode);
+      },
+      header(name, value) {
+        const key = String(name || '').toLowerCase();
+        if (key) {
+          responseState.headers[key] = Array.isArray(value) ? value.map(String) : String(value);
+          responseState.removedHeaders = responseState.removedHeaders.filter((h) => h !== key);
+        }
+        return response;
+      },
+      headers(obj) {
+        if (obj && typeof obj === 'object') {
+          for (const [k, v] of Object.entries(obj)) {
+            if (v !== undefined) response.header(k, v);
+          }
+        }
+        return response;
+      },
+      getHeader(name) {
+        return responseState.headers[String(name || '').toLowerCase()];
+      },
+      getHeaders() {
+        return { ...responseState.headers };
+      },
+      hasHeader(name) {
+        return Object.prototype.hasOwnProperty.call(
+          responseState.headers,
+          String(name || '').toLowerCase(),
+        );
+      },
+      removeHeader(name) {
+        const key = String(name || '').toLowerCase();
+        if (key) {
+          delete responseState.headers[key];
+          if (!responseState.removedHeaders.includes(key)) {
+            responseState.removedHeaders.push(key);
+          }
+        }
+        return response;
+      },
+      type(contentType) {
+        return response.header('content-type', String(contentType || ''));
+      },
+      redirect(urlOrCode, maybeCodeOrUrl) {
+        let code = 302;
+        let url = '';
+        if (typeof urlOrCode === 'number') {
+          code = urlOrCode;
+          url = String(maybeCodeOrUrl || '');
+        } else {
+          url = String(urlOrCode || '');
+          if (maybeCodeOrUrl !== undefined) code = Number(maybeCodeOrUrl || 302);
+        }
+        response.code(code);
+        response.header('location', url);
+        responseState.written = true;
+        return response;
+      },
+      send(payload) {
+        responseState.written = true;
+        responseState.replacedBody = true;
+        if (payload === undefined || payload === null) {
+          responseState.chunks = [''];
+        } else if (typeof payload === 'string') {
+          if (!response.hasHeader('content-type')) {
+            response.type('text/plain; charset=utf-8');
+          }
+          responseState.chunks = [payload];
+        } else {
+          if (!response.hasHeader('content-type')) {
+            response.type('application/json; charset=utf-8');
+          }
+          responseState.chunks = [JSON.stringify(payload)];
+        }
+        return response;
       },
       write(data, opts = {}) {
         responseState.written = true;
         if (opts && typeof opts === 'object') {
-          if (opts.statusCode) {
-            responseState.statusCode = Number(opts.statusCode);
-            responseState.statusSet = true;
-          }
-          if (opts.contentType) responseState.headers['content-type'] = String(opts.contentType);
+          if (opts.statusCode) response.code(opts.statusCode);
+          if (opts.contentType) response.type(opts.contentType);
           if (opts.headers && typeof opts.headers === 'object') {
-            Object.assign(responseState.headers, opts.headers);
+            response.headers(opts.headers);
           }
         }
         const chunk = typeof data === 'string' ? data : JSON.stringify(data);
         responseState.chunks.push(chunk);
+        return response;
       },
     };
 
@@ -608,7 +990,6 @@ const SANDBOX_BOOTSTRAP_CODE = `
 
     const enrichedRequest = {
       ...(input.request || { query: {}, headers: {} }),
-      userAgent: requestUa,
       ua: parsedUa,
     };
 
@@ -704,7 +1085,6 @@ const SANDBOX_BOOTSTRAP_CODE = `
     const parsedUa = uaApi.parse(requestUa);
     const enrichedRequest = {
       ...(input.request || { query: {}, headers: {} }),
-      userAgent: requestUa,
       ua: parsedUa,
     };
 
@@ -762,7 +1142,7 @@ const SANDBOX_BOOTSTRAP_CODE = `
       targetPlatform,
       target: targetPlatform,
       version,
-      labels: current?.nodeMeta?.label || current?.labels || {},
+      labels: current?.labels || current?.nodeMeta?.label || {},
     });
     if (next === null) return JSON.stringify({ excluded: true, node: null });
     if (next === undefined) return JSON.stringify({ excluded: false, node: current });
@@ -788,7 +1168,7 @@ const SANDBOX_BOOTSTRAP_CODE = `
       targetPlatform,
       target: targetPlatform,
       version,
-      labels: immutableRaw?.nodeMeta?.label || {},
+      labels: immutableRaw?.labels || immutableRaw?.nodeMeta?.label || {},
     });
     if (out === null) return JSON.stringify({ excluded: true, node: null });
     if (out && typeof out === 'object') delete out.nodeMeta;
@@ -877,6 +1257,7 @@ async function runInIsolate({ memoryLimitMb = 64, timeoutMs = 15000, label = 'Sc
   try {
     const context = await isolate.createContext();
     if (setup) await setup(context);
+    await context.eval(SANDBOX_LIBS_BUNDLE_CODE);
     await context.eval(SANDBOX_BOOTSTRAP_CODE);
 
     const timeoutPromise = new Promise((_, reject) => {
@@ -908,7 +1289,7 @@ export async function inspectScriptConfigure(code, options = {}) {
     memoryLimitMb: options.memoryLimitMb || 32,
     timeoutMs,
     label: 'Script configure()',
-    setup: (context) => attachPureLibHostBridges(context.global, []),
+    setup: (context) => attachPureLibHostBridges(context.global, [], { geoip: options.geoip || null }),
     run: (context, ms) =>
       context.evalClosure('return globalThis.__runSubScriptModule($0, $1, $2);', [wrappedCode, 'configure', '{}'], {
         arguments: { copy: true },
@@ -919,7 +1300,45 @@ export async function inspectScriptConfigure(code, options = {}) {
   return normalizeConfigureSchema(JSON.parse(rawJson));
 }
 
-async function attachPureLibHostBridges(jail, groups = []) {
+const ALLOWED_HASH_ALGORITHMS = new Set(['md5', 'sha1', 'sha256', 'sha384', 'sha512']);
+const ALLOWED_CRYPTO_ENCODINGS = new Set(['hex', 'base64', 'base64url']);
+const UUID_V5_NAMESPACES = {
+  dns: '6ba7b810-9dad-11d1-80b4-00c04fd430c8',
+  url: '6ba7b811-9dad-11d1-80b4-00c04fd430c8',
+  oid: '6ba7b812-9dad-11d1-80b4-00c04fd430c8',
+  x500: '6ba7b814-9dad-11d1-80b4-00c04fd430c8',
+};
+
+function computeUuidV5(name, rawNamespace) {
+  const nsKey = String(rawNamespace || 'dns').trim().toLowerCase();
+  const nsUuid = UUID_V5_NAMESPACES[nsKey] || nsKey;
+  const hex = nsUuid.replace(/-/g, '');
+  if (!/^[0-9a-f]{32}$/.test(hex)) {
+    throw new Error(`Invalid UUIDv5 namespace: ${rawNamespace}`);
+  }
+  const nsBytes = Buffer.from(hex, 'hex');
+  const nameBytes = Buffer.from(String(name ?? ''), 'utf8');
+  const digest = crypto.createHash('sha1').update(nsBytes).update(nameBytes).digest();
+  digest[6] = (digest[6] & 0x0f) | 0x50; // version 5
+  digest[8] = (digest[8] & 0x3f) | 0x80; // RFC 4122 variant
+  const h = digest.subarray(0, 16).toString('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+
+function searchParamsToObject(sp) {
+  const out = {};
+  for (const [k, v] of sp.entries()) {
+    if (Object.prototype.hasOwnProperty.call(out, k)) {
+      if (Array.isArray(out[k])) out[k].push(v);
+      else out[k] = [out[k], v];
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+async function attachPureLibHostBridges(jail, groups = [], { geoip = null } = {}) {
   await jail.set('__host_parseUa', new ivm.Callback((rawUa) => JSON.stringify(parseUserAgent(rawUa))));
   await jail.set(
     '__host_getDefaultVersion',
@@ -1009,10 +1428,154 @@ async function attachPureLibHostBridges(jail, groups = []) {
     new ivm.Callback((aJson, bJson) => JSON.stringify(deepMerge(JSON.parse(aJson), JSON.parse(bJson)))),
   );
   await jail.set(
-    '__host_yamlDump',
-    new ivm.Callback((dataJson, optsJson) => yaml.dump(JSON.parse(dataJson), JSON.parse(optsJson || '{}'))),
+    '__host_isPrivateIp',
+    new ivm.Callback((ipStr) => isPrivateOrReservedIp(String(ipStr || ''))),
   );
-  await jail.set('__host_yamlLoad', new ivm.Callback((str) => JSON.stringify(yaml.load(str))));
+  await jail.set(
+    '__host_geoipCountry',
+    new ivm.Callback((ipStr) => (geoip ? geoip.country(String(ipStr || '')) || '' : '')),
+  );
+  await jail.set(
+    '__host_geoipLookup',
+    new ivm.Callback((ipStr) => {
+      if (!geoip) return '';
+      const info = geoip.lookup(String(ipStr || ''));
+      return info ? JSON.stringify(info) : '';
+    }),
+  );
+  await jail.set(
+    '__host_parseResolverSpec',
+    new ivm.Callback((addr, optsJson) =>
+      JSON.stringify(parseResolverSpec(addr, JSON.parse(optsJson || '{}'))),
+    ),
+  );
+  await jail.set(
+    '__host_cryptoHash',
+    new ivm.Callback((alg, data, enc) => {
+      const a = String(alg || 'sha256').toLowerCase();
+      const e = String(enc || 'hex').toLowerCase();
+      if (!ALLOWED_HASH_ALGORITHMS.has(a)) throw new Error(`Unsupported hash algorithm: ${a}`);
+      if (!ALLOWED_CRYPTO_ENCODINGS.has(e)) throw new Error(`Unsupported digest encoding: ${e}`);
+      return crypto.createHash(a).update(String(data ?? ''), 'utf8').digest(e);
+    }),
+  );
+  await jail.set(
+    '__host_cryptoHmac',
+    new ivm.Callback((alg, key, data, enc) => {
+      const a = String(alg || 'sha256').toLowerCase();
+      const e = String(enc || 'hex').toLowerCase();
+      if (!ALLOWED_HASH_ALGORITHMS.has(a)) throw new Error(`Unsupported HMAC algorithm: ${a}`);
+      if (!ALLOWED_CRYPTO_ENCODINGS.has(e)) throw new Error(`Unsupported digest encoding: ${e}`);
+      return crypto.createHmac(a, String(key ?? '')).update(String(data ?? ''), 'utf8').digest(e);
+    }),
+  );
+  await jail.set(
+    '__host_cryptoRandomBytes',
+    new ivm.Callback((size, enc) => {
+      const n = Math.max(1, Math.min(1024, Math.floor(Number(size || 16))));
+      const e = String(enc || 'hex').toLowerCase();
+      if (!ALLOWED_CRYPTO_ENCODINGS.has(e)) throw new Error(`Unsupported encoding: ${e}`);
+      return crypto.randomBytes(n).toString(e);
+    }),
+  );
+  await jail.set(
+    '__host_cryptoUuidV5',
+    new ivm.Callback((name, ns) => computeUuidV5(name, ns)),
+  );
+  await jail.set(
+    '__host_base64UrlEncode',
+    new ivm.Callback((str) => Buffer.from(String(str ?? ''), 'utf8').toString('base64url')),
+  );
+  await jail.set(
+    '__host_base64UrlDecode',
+    new ivm.Callback((str) => Buffer.from(String(str ?? ''), 'base64url').toString('utf8')),
+  );
+  await jail.set(
+    '__host_hexEncode',
+    new ivm.Callback((str) => Buffer.from(String(str ?? ''), 'utf8').toString('hex')),
+  );
+  await jail.set(
+    '__host_hexDecode',
+    new ivm.Callback((str) => Buffer.from(String(str ?? ''), 'hex').toString('utf8')),
+  );
+  await jail.set(
+    '__host_urlParse',
+    new ivm.Callback((urlStr, baseStr) => {
+      const u = baseStr ? new URL(String(urlStr), String(baseStr)) : new URL(String(urlStr));
+      return JSON.stringify({
+        href: u.href,
+        origin: u.origin,
+        protocol: u.protocol,
+        username: u.username,
+        password: u.password,
+        host: u.host,
+        hostname: u.hostname,
+        port: u.port,
+        pathname: u.pathname,
+        search: u.search,
+        hash: u.hash,
+        query: searchParamsToObject(u.searchParams),
+      });
+    }),
+  );
+  await jail.set(
+    '__host_urlFormat',
+    new ivm.Callback((partsJson) => {
+      const parts = JSON.parse(partsJson || '{}');
+      let u;
+      if (parts.href) {
+        u = new URL(String(parts.href));
+      } else if (parts.base) {
+        u = new URL(String(parts.pathname || '/'), String(parts.base));
+      } else {
+        const proto = String(parts.protocol || 'https:').replace(/:?$/, ':');
+        const host = String(parts.host || parts.hostname || '');
+        if (!host) throw new Error('url.format requires href, base, host, or hostname');
+        u = new URL(`${proto}//${host}`);
+      }
+      if (parts.protocol && !parts.href) u.protocol = String(parts.protocol);
+      if (parts.username !== undefined) u.username = String(parts.username);
+      if (parts.password !== undefined) u.password = String(parts.password);
+      if (parts.hostname !== undefined) u.hostname = String(parts.hostname);
+      if (parts.port !== undefined) u.port = String(parts.port);
+      if (parts.pathname !== undefined && !parts.base) u.pathname = String(parts.pathname);
+      if (parts.hash !== undefined) u.hash = String(parts.hash);
+      if (parts.query && typeof parts.query === 'object') {
+        const sp = new URLSearchParams();
+        for (const [k, v] of Object.entries(parts.query)) {
+          if (v === undefined || v === null) continue;
+          if (Array.isArray(v)) v.forEach((item) => sp.append(k, String(item)));
+          else sp.set(k, String(v));
+        }
+        u.search = sp.toString();
+      } else if (parts.search !== undefined) {
+        u.search = String(parts.search);
+      }
+      return u.toString();
+    }),
+  );
+  await jail.set(
+    '__host_urlParseQuery',
+    new ivm.Callback((qs) => {
+      const cleaned = String(qs ?? '').replace(/^\?/, '');
+      return JSON.stringify(searchParamsToObject(new URLSearchParams(cleaned)));
+    }),
+  );
+  await jail.set(
+    '__host_urlStringifyQuery',
+    new ivm.Callback((objJson) => {
+      const obj = JSON.parse(objJson || '{}');
+      const sp = new URLSearchParams();
+      if (obj && typeof obj === 'object') {
+        for (const [k, v] of Object.entries(obj)) {
+          if (v === undefined || v === null) continue;
+          if (Array.isArray(v)) v.forEach((item) => sp.append(k, String(item)));
+          else sp.set(k, String(v));
+        }
+      }
+      return sp.toString();
+    }),
+  );
 }
 
 /**
@@ -1054,7 +1617,26 @@ function buildOverrideStepsForNode(
   return steps;
 }
 
-async function attachCommonHostBridges(jail, { user, db, script, nodes, groups, overridesById, overridePipelinesById, nodeScriptCodesByNodeId = {}, audit, timeoutMs, fetcherFn }) {
+async function attachCommonHostBridges(
+  jail,
+  {
+    user,
+    db,
+    script,
+    pipelineId = '',
+    nodes,
+    groups,
+    overridesById,
+    overridePipelinesById,
+    nodeScriptCodesByNodeId = {},
+    audit,
+    timeoutMs,
+    fetcherFn,
+    geoip = null,
+    allowPrivateDns = false,
+    dnsFetchImpl = null,
+  },
+) {
   const recordPerm = (perm, detail = '') => {
     if (!audit) return;
     const entry = detail ? `${perm}:${detail}` : perm;
@@ -1085,7 +1667,7 @@ async function attachCommonHostBridges(jail, { user, db, script, nodes, groups, 
     '__host_auditPermission',
     new ivm.Callback((perm, detail) => recordPerm(perm, detail)),
   );
-  await attachPureLibHostBridges(jail, groups);
+  await attachPureLibHostBridges(jail, groups, { geoip });
   await jail.set(
     '__host_getSecret',
     new ivm.Callback((keyName) => {
@@ -1159,13 +1741,20 @@ async function attachCommonHostBridges(jail, { user, db, script, nodes, groups, 
                 name: transformedProxy?.name ?? dbNode.name,
                 type: transformedProxy?.type ?? dbNode.type,
                 config: transformedProxy?.config ?? dbNode.config,
-                labels: transformedProxy?.nodeMeta?.label ?? dbNode.labels,
+                labels:
+                  transformedProxy?.labels ?? transformedProxy?.nodeMeta?.label ?? dbNode.labels,
                 overrides:
-                  transformedProxy?.overrides !== undefined ? transformedProxy.overrides : dbNode.overrides,
+                  transformedProxy?.nodeMeta?.overrides !== undefined
+                    ? transformedProxy.nodeMeta.overrides
+                    : transformedProxy?.overrides !== undefined
+                      ? transformedProxy.overrides
+                      : dbNode.overrides,
                 anonymousOverrides:
-                  transformedProxy?.anonymousOverrides !== undefined
-                    ? transformedProxy.anonymousOverrides
-                    : dbNode.anonymousOverrides,
+                  transformedProxy?.nodeMeta?.anonymousOverrides !== undefined
+                    ? transformedProxy.nodeMeta.anonymousOverrides
+                    : transformedProxy?.anonymousOverrides !== undefined
+                      ? transformedProxy.anonymousOverrides
+                      : dbNode.anonymousOverrides,
               }
             : transformedProxy;
           const steps =
@@ -1213,23 +1802,35 @@ async function attachCommonHostBridges(jail, { user, db, script, nodes, groups, 
       }
     });
 
+  const buildScopedCachePrefix = (scope, namespace) => {
+    const cleanNs = String(namespace || 'default').replace(/[^A-Za-z0-9._:-]/g, '_');
+    if (scope === 'global') return `${user.id}:global:`;
+    if (scope === 'pipeline') {
+      const pid = pipelineId || script?.id || 'anon';
+      return `${user.id}:pipe:${pid}:${cleanNs}:`;
+    }
+    return `${user.id}:script:${script?.id || 'anon'}:${cleanNs}:`;
+  };
+
   await jail.set(
     '__host_cacheGet',
-    wrapAsyncBridge(async (key) => {
-      recordPerm('cache.read');
-      const namespaced = `${user.id}:${script?.id || 'anon'}:${key}`;
-      const localVal = db.getCache(namespaced);
+    wrapAsyncBridge(async (scope, namespace, key) => {
+      recordPerm('cache.read', scope === 'global' ? 'global' : String(scope || 'script'));
+      const fullKey = `${buildScopedCachePrefix(scope, namespace)}${String(key)}`;
+      const localVal = db.getCache(fullKey);
       if (localVal !== null) return localVal;
 
-      const publicScript = db.raw
-        .prepare(
-          `SELECT cache_key FROM scripts
-           WHERE cache_key_public = 1 AND cache_key = ? AND (owner_id IS NULL OR owner_id = ?) LIMIT 1`,
-        )
-        .get(String(key), user.id);
-      if (publicScript) {
-        const pubVal = db.getCache(publicScript.cache_key);
-        if (pubVal !== null) return pubVal;
+      if (scope === 'global') {
+        const publicScript = db.raw
+          .prepare(
+            `SELECT cache_key FROM scripts
+             WHERE cache_key_public = 1 AND cache_key = ? AND (owner_id IS NULL OR owner_id = ?) LIMIT 1`,
+          )
+          .get(String(key), user.id);
+        if (publicScript) {
+          const pubVal = db.getCache(publicScript.cache_key);
+          if (pubVal !== null) return pubVal;
+        }
       }
       return null;
     }),
@@ -1237,11 +1838,45 @@ async function attachCommonHostBridges(jail, { user, db, script, nodes, groups, 
 
   await jail.set(
     '__host_cacheSet',
-    wrapAsyncBridge(async (key, valueText, ttlSec) => {
-      recordPerm('cache.write');
-      const namespaced = `${user.id}:${script?.id || 'anon'}:${key}`;
-      db.setCache(namespaced, String(valueText), Math.max(10, Number(ttlSec || 300)) * 1000);
+    wrapAsyncBridge(async (scope, namespace, key, valueText, ttlSec) => {
+      recordPerm('cache.write', scope === 'global' ? 'global' : String(scope || 'script'));
+      const fullKey = `${buildScopedCachePrefix(scope, namespace)}${String(key)}`;
+      db.setCache(fullKey, String(valueText), Math.max(1, Number(ttlSec || 300)) * 1000);
       return true;
+    }),
+  );
+
+  await jail.set(
+    '__host_cacheDelete',
+    wrapAsyncBridge(async (scope, namespace, key) => {
+      recordPerm('cache.write', scope === 'global' ? 'global' : String(scope || 'script'));
+      const fullKey = `${buildScopedCachePrefix(scope, namespace)}${String(key)}`;
+      return db.clearCache(fullKey) > 0;
+    }),
+  );
+
+  await jail.set(
+    '__host_cacheClear',
+    wrapAsyncBridge(async (scope, namespace) => {
+      if (scope === 'global') {
+        throw new Error('Global cache does not support clear(); use delete(key) instead.');
+      }
+      recordPerm('cache.write', String(scope || 'script'));
+      const prefix = buildScopedCachePrefix(scope, namespace);
+      return db.clearCacheByPrefix(prefix);
+    }),
+  );
+
+  await jail.set(
+    '__host_dnsResolve',
+    wrapAsyncBridge(async (specJson, domain, recordType, queryOptsJson) => {
+      const spec = JSON.parse(specJson);
+      const queryOpts = JSON.parse(queryOptsJson || '{}');
+      recordPerm('network.dns', `${spec.type}://${spec.host}:${spec.port}`);
+      return resolveDnsQuery(spec, domain, recordType, queryOpts, {
+        allowPrivateDns: Boolean(allowPrivateDns),
+        ...(dnsFetchImpl ? { fetchImpl: dnsFetchImpl } : {}),
+      });
     }),
   );
 
@@ -1351,6 +1986,7 @@ export async function executeNodeGroupPipeline({
           user,
           db,
           script,
+          pipelineId: pipeline?.id || options.pipelineId || '',
           nodes: currentNodes,
           groups: [group],
           overridesById: {},
@@ -1358,6 +1994,9 @@ export async function executeNodeGroupPipeline({
           audit,
           timeoutMs,
           fetcherFn,
+          geoip: options.geoip || null,
+          allowPrivateDns: isOwnerUser(user) || Boolean(options.allowUserPrivateDns),
+          dnsFetchImpl: options.dnsFetchImpl || null,
         }),
       run: (context, ms) =>
         context.evalClosure('return globalThis.__runNodeGroupScript($0, $1);', [code, inputJson], {
@@ -1565,10 +2204,7 @@ export async function executeSubscriptionSource({
           lastFetchedAt: source.lastFetchedAt ?? null,
           contentUpdatedAt: source.contentUpdatedAt ?? null,
         },
-        request: {
-          query: request?.query || {},
-          headers: request?.headers || {},
-        },
+        request: serializeFastifyRequest(request),
       });
 
       const rawOut = await runInIsolate({
@@ -1580,6 +2216,7 @@ export async function executeSubscriptionSource({
             user,
             db,
             script,
+            pipelineId: pipe?.id || options.pipelineId || '',
             nodes: [],
             groups: [],
             overridesById: {},
@@ -1587,6 +2224,9 @@ export async function executeSubscriptionSource({
             audit,
             timeoutMs,
             fetcherFn,
+            geoip: options.geoip || null,
+            allowPrivateDns: isOwnerUser(user) || Boolean(options.allowUserPrivateDns),
+            dnsFetchImpl: options.dnsFetchImpl || null,
           }),
         run: (context, ms) =>
           context.evalClosure('return globalThis.__runSubscribeScript($0, $1);', [script.code, inputJson], {
@@ -1654,6 +2294,7 @@ export async function previewNodeScript({
         user,
         db,
         script: { id: 'preview:node', name: 'preview:node', ownerId: isOwnerUser(user) ? null : user.id },
+        pipelineId: options.pipelineId || '',
         nodes: [],
         groups: [],
         overridesById: {},
@@ -1661,6 +2302,9 @@ export async function previewNodeScript({
         audit,
         timeoutMs,
         fetcherFn,
+        geoip: options.geoip || null,
+        allowPrivateDns: isOwnerUser(user) || Boolean(options.allowUserPrivateDns),
+        dnsFetchImpl: options.dnsFetchImpl || null,
       }),
     run: (context, ms) =>
       context.evalClosure(
@@ -1728,6 +2372,7 @@ export async function previewOverrideScript({
         user,
         db,
         script: { id: 'preview:override', name: 'preview:override', ownerId: isOwnerUser(user) ? null : user.id },
+        pipelineId: options.pipelineId || '',
         nodes: [],
         groups,
         overridesById: {},
@@ -1735,6 +2380,9 @@ export async function previewOverrideScript({
         audit,
         timeoutMs,
         fetcherFn,
+        geoip: options.geoip || null,
+        allowPrivateDns: isOwnerUser(user) || Boolean(options.allowUserPrivateDns),
+        dnsFetchImpl: options.dnsFetchImpl || null,
       }),
     run: (context, ms) =>
       context.evalClosure(
@@ -1773,10 +2421,7 @@ async function runSingleScriptInSandbox({
   const inputPayload = JSON.stringify({
     userId: user.id,
     config: configValues,
-    request: {
-      query: request?.query || {},
-      headers: request?.headers || {},
-    },
+    request: serializeFastifyRequest(request),
     prev,
   });
 
@@ -1789,6 +2434,7 @@ async function runSingleScriptInSandbox({
         user,
         db,
         script,
+        pipelineId: options.pipelineId || '',
         nodes,
         groups,
         overridesById,
@@ -1797,6 +2443,9 @@ async function runSingleScriptInSandbox({
         audit,
         timeoutMs,
         fetcherFn,
+        geoip: options.geoip || null,
+        allowPrivateDns: isOwnerUser(user) || Boolean(options.allowUserPrivateDns),
+        dnsFetchImpl: options.dnsFetchImpl || null,
       }),
     run: (context, ms) =>
       context.evalClosure(
@@ -2046,10 +2695,18 @@ export async function executeScriptPipeline({
       if (result.response.statusSet) {
         finalResponse.statusCode = result.response.statusCode || 200;
       }
+      if (Array.isArray(result.response.removedHeaders)) {
+        for (const h of result.response.removedHeaders) {
+          delete finalResponse.headers[String(h).toLowerCase()];
+        }
+      }
       if (result.response.headers && Object.keys(result.response.headers).length > 0) {
         finalResponse.headers = { ...finalResponse.headers, ...result.response.headers };
       }
       if (result.response.written && Array.isArray(result.response.chunks)) {
+        if (result.response.replacedBody) {
+          responseChunks.length = 0;
+        }
         responseChunks.push(...result.response.chunks);
         finalResponse.written = true;
       }

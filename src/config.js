@@ -57,6 +57,80 @@ export function resolveEncryptionKey(options = {}) {
   );
 }
 
+export const DEFAULT_CORS_ALLOWED_HOSTS = ['sub.duaky.com', '127.0.0.1', 'localhost'];
+
+function parseCorsOrigin(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return [...DEFAULT_CORS_ALLOWED_HOSTS];
+  }
+  if (typeof raw === 'boolean') return raw;
+  if (Array.isArray(raw)) {
+    return raw.map((x) => String(x || '').trim()).filter(Boolean);
+  }
+  const s = String(raw).trim();
+  const lower = s.toLowerCase();
+  if (lower === 'true' || s === '*') return true;
+  if (lower === 'false') return false;
+  return s
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Build a `@fastify/cors` `origin` option from `config.corsOrigin`.
+ * Supports boolean, wildcard `*`, exact origins (`https://sub.example.com`),
+ * bare hostnames (`sub.duaky.com`, `localhost`, `127.0.0.1`), and wildcard subdomains (`*.duaky.com`).
+ */
+export function buildCorsOriginMatcher(corsOrigin) {
+  if (corsOrigin === true || corsOrigin === false) return corsOrigin;
+  const rules = Array.isArray(corsOrigin) ? corsOrigin : parseCorsOrigin(corsOrigin);
+  if (rules === true || rules === false) return rules;
+  if (!Array.isArray(rules) || rules.length === 0) return false;
+
+  const normalizedRules = rules.map((r) => String(r || '').trim().toLowerCase()).filter(Boolean);
+
+  return (origin, cb) => {
+    // Allow requests without an Origin header (same-origin, curl, native proxy clients)
+    if (!origin) return cb(null, true);
+    let parsed;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      return cb(null, false);
+    }
+    const reqOrigin = parsed.origin.toLowerCase();
+    const reqHost = parsed.hostname.toLowerCase();
+
+    const allowed = normalizedRules.some((rule) => {
+      if (rule === '*') return true;
+      if (rule.includes('://')) {
+        return reqOrigin === rule.replace(/\/+$/, '');
+      }
+      if (rule.startsWith('*.')) {
+        const suffix = rule.slice(2);
+        return reqHost === suffix || reqHost.endsWith(`.${suffix}`);
+      }
+      return reqHost === rule;
+    });
+    return cb(null, allowed);
+  };
+}
+
+function parseTrustProxy(raw) {
+  if (raw === undefined || raw === null || raw === '') return false;
+  if (typeof raw === 'boolean' || typeof raw === 'number' || Array.isArray(raw)) return raw;
+  const s = String(raw).trim();
+  const lower = s.toLowerCase();
+  if (lower === 'true') return true;
+  if (lower === 'false') return false;
+  if (/^\d+$/.test(s)) return Number(s);
+  if (s.includes(',')) {
+    return s.split(',').map((x) => x.trim()).filter(Boolean);
+  }
+  return s;
+}
+
 export function loadConfig(overrides = {}) {
   const fileConfig = loadConfigFile(
     overrides.configFile || process.env.SUBSCRIPT_CONFIG_FILE || '',
@@ -106,10 +180,9 @@ export function loadConfig(overrides = {}) {
         : process.env.SUBSCRIPT_SECURITY_AUDIT === 'true',
     loggerFormat: loggerFormat === 'json' ? 'json' : 'console',
     loggerLevel: merged.loggerLevel || process.env.SUBSCRIPT_LOGGER_LEVEL || 'info',
-    corsOrigin:
-      merged.corsOrigin !== undefined
-        ? merged.corsOrigin
-        : process.env.SUBSCRIPT_CORS_ORIGIN || true,
+    corsOrigin: parseCorsOrigin(
+      merged.corsOrigin !== undefined ? merged.corsOrigin : process.env.SUBSCRIPT_CORS_ORIGIN,
+    ),
     serveStaticFrontend:
       merged.serveStaticFrontend !== undefined
         ? Boolean(merged.serveStaticFrontend)
@@ -118,6 +191,38 @@ export function loadConfig(overrides = {}) {
       merged.allowUserPrivateProxy !== undefined
         ? Boolean(merged.allowUserPrivateProxy)
         : process.env.SUBSCRIPT_ALLOW_USER_PRIVATE_PROXY === 'true',
+    allowUserPrivateDns:
+      merged.allowUserPrivateDns !== undefined
+        ? Boolean(merged.allowUserPrivateDns)
+        : process.env.SUBSCRIPT_ALLOW_USER_PRIVATE_DNS === 'true',
+    trustProxy: parseTrustProxy(
+      merged.trustProxy !== undefined ? merged.trustProxy : process.env.SUBSCRIPT_TRUST_PROXY,
+    ),
+    ipinfoToken:
+      merged.ipinfoToken !== undefined
+        ? String(merged.ipinfoToken || '')
+        : process.env.SUBSCRIPT_IPINFO_TOKEN || '',
+    geoipMmdbPath:
+      merged.geoipMmdbPath || process.env.SUBSCRIPT_GEOIP_MMDB_PATH || './data/ipinfo_lite.mmdb',
+    geoipBundledMmdbPath:
+      merged.geoipBundledMmdbPath ||
+      process.env.SUBSCRIPT_GEOIP_BUNDLED_MMDB_PATH ||
+      './assets/ipinfo_lite.mmdb',
+    geoipMmdbUrl:
+      merged.geoipMmdbUrl !== undefined
+        ? String(merged.geoipMmdbUrl || '')
+        : process.env.SUBSCRIPT_GEOIP_MMDB_URL || '',
+    geoipAutoUpdate:
+      merged.geoipAutoUpdate !== undefined
+        ? Boolean(merged.geoipAutoUpdate)
+        : process.env.SUBSCRIPT_GEOIP_AUTO_UPDATE === 'true',
+    geoipUpdateIntervalMs: (() => {
+      const raw =
+        merged.geoipUpdateIntervalMs !== undefined
+          ? Number(merged.geoipUpdateIntervalMs)
+          : Number(process.env.SUBSCRIPT_GEOIP_UPDATE_INTERVAL_MS ?? 86400000);
+      return Number.isFinite(raw) ? raw : 86400000;
+    })(),
     subscriptionSchedulerIntervalMs: (() => {
       const raw =
         merged.subscriptionSchedulerIntervalMs !== undefined

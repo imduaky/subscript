@@ -4,7 +4,7 @@ import { validateLabels } from '@subscript/core';
 import { generateRandomToken } from '../crypto/encryption.js';
 import { executeScriptPipeline } from '../sandbox/runner.js';
 import { isPrivateOrReservedIp, safeFetchText } from '../sandbox/ssrf.js';
-import { resolveOptionalLabels } from './helpers.js';
+import { resolveOptionalLabels, serializeFastifyRequest } from './helpers.js';
 
 function parseSubscriptionLimits({ expiresAt, maxUses }) {
   const parsedExpires =
@@ -48,19 +48,7 @@ function resolveScriptsForLink(db, user, pipelineId) {
   return db.listUserPipelineScripts(user.id).filter((s) => s.enabled);
 }
 
-function extractClientIp(request) {
-  const xff = request.headers?.['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) {
-    return xff.split(',')[0].trim();
-  }
-  const realIp = request.headers?.['x-real-ip'];
-  if (typeof realIp === 'string' && realIp.trim()) {
-    return realIp.trim();
-  }
-  return String(request.ip || request.socket?.remoteAddress || '').replace(/^::ffff:/, '');
-}
-
-export function registerSubscriptionRoutes(app, { db, auth, config }) {
+export function registerSubscriptionRoutes(app, { db, auth, config, geoip = null }) {
   app.get('/api/subscriptions', { preHandler: auth.requireAuth }, async (request) => {
     const rows = db.raw
       .prepare(`SELECT * FROM subscription_links WHERE user_id = ? ORDER BY created_at DESC`)
@@ -345,30 +333,44 @@ export function registerSubscriptionRoutes(app, { db, auth, config }) {
         ? configValues
         : JSON.parse(row.config_values_json || '{}');
 
+    const qs = new URLSearchParams(
+      Object.entries(query || {}).map(([k, v]) => [k, String(v)]),
+    ).toString();
+    const simulatedUrl = `/sub/${row.token}${qs ? `?${qs}` : ''}`;
+    const simulatedRequest = serializeFastifyRequest(request, {
+      method: 'GET',
+      url: simulatedUrl,
+      originalUrl: simulatedUrl,
+      query,
+      headers: simulatedHeaders,
+      params: { token: row.token },
+    });
+
     const start = Date.now();
     try {
       const { response, audit } = await executeScriptPipeline({
         scripts,
         user: request.user,
         db,
-        request: { query, headers: simulatedHeaders },
+        request: simulatedRequest,
         savedConfigValues: effectiveSavedConfig,
         options: {
+          pipelineId: row.pipeline_id || '',
           memoryLimitMb: config.sandboxMemoryLimitMb,
           timeoutMs: config.sandboxTimeoutMs,
           securityAudit: Boolean(securityAudit),
           bypassCache: Boolean(bypassCache),
+          allowUserPrivateDns: Boolean(config.allowUserPrivateDns),
+          geoip,
         },
       });
-      const qs = new URLSearchParams(
-        Object.entries(query || {}).map(([k, v]) => [k, String(v)]),
-      ).toString();
       const bodyStr = String(response.body ?? '');
 
       return {
         request: {
           method: 'GET',
-          url: `/sub/${row.token}${qs ? `?${qs}` : ''}`,
+          url: simulatedUrl,
+          ip: simulatedRequest.ip,
           query,
           headers: simulatedHeaders,
         },
@@ -388,7 +390,7 @@ export function registerSubscriptionRoutes(app, { db, auth, config }) {
 
   app.get('/sub/:token', async (request, reply) => {
     db.syncExpiredUsers();
-    const clientIp = extractClientIp(request);
+    const clientIp = String(request.ip || '').replace(/^::ffff:/, '');
     const clientUa = String(request.headers?.['user-agent'] || '');
 
     const row = db.raw
@@ -456,15 +458,15 @@ export function registerSubscriptionRoutes(app, { db, auth, config }) {
         scripts,
         user,
         db,
-        request: {
-          query: request.query || {},
-          headers: request.headers || {},
-        },
+        request: serializeFastifyRequest(request),
         savedConfigValues: JSON.parse(row.config_values_json || '{}'),
         options: {
+          pipelineId: row.pipeline_id || '',
           memoryLimitMb: config.sandboxMemoryLimitMb,
           timeoutMs: config.sandboxTimeoutMs,
           securityAudit: Boolean(row.security_audit),
+          allowUserPrivateDns: Boolean(config.allowUserPrivateDns),
+          geoip,
         },
       });
 

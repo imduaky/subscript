@@ -274,7 +274,7 @@ test('lowerCamelCase lib APIs, nodeMeta exposure + auto-stripping on produce, an
           const ua = lib.ua.parse();
           const all = user.proxies();
           const tsSecret = secret.get('tailscale-id');
-          const locs = all.map((p) => p.nodeMeta.label.location);
+          const locs = all.map((p) => p.labels.location);
           const matched = lib.label.filter(all, '(location^=HKG && location$=HKG && location~=SGP)');
           const encoded = lib.base64.encode('hello');
           const decoded = lib.base64.decode(encoded);
@@ -592,11 +592,10 @@ test('NodeScript runs cross-platform with targetPlatform before conversion & pla
     const res = await executeScriptPipeline({ scripts: [script], user: owner, db });
     const body = JSON.parse(res.response.body);
     assert.deepEqual(body.internalKeys, [
-      'anonymousOverrides',
       'config',
+      'labels',
       'name',
       'nodeMeta',
-      'overrides',
       'type',
     ]);
     assert.equal(body.sbTag, 'sing-box-Cross-Node-1.14.1');

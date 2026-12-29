@@ -422,9 +422,9 @@ proxies:
     assert.equal(mhPreview.statusCode, 200);
     const mhPreviewNodes = mhPreview.json().nodes;
     assert.equal(mhPreviewNodes.length, 2);
-    assert.equal(mhPreviewNodes[0].nodeMeta.label.Location, 'HKG');
-    assert.equal(mhPreviewNodes[0].nodeMeta.label.Provider, 'AirportA');
-    assert.equal(mhPreviewNodes[1].nodeMeta.label.Enabled, 'false');
+    assert.equal(mhPreviewNodes[0].labels.Location, 'HKG');
+    assert.equal(mhPreviewNodes[0].labels.Provider, 'AirportA');
+    assert.equal(mhPreviewNodes[1].labels.Enabled, 'false');
 
     const sbPreview = await app.inject({
       method: 'POST',
@@ -433,20 +433,20 @@ proxies:
       payload: { sourceId: sbSource.id },
     });
     assert.equal(sbPreview.statusCode, 200);
-    assert.equal(sbPreview.json().nodes[0].nodeMeta.label.Location, 'HKG');
-    assert.equal(sbPreview.json().nodes[1].nodeMeta.label.Enabled, 'false');
+    assert.equal(sbPreview.json().nodes[0].labels.Location, 'HKG');
+    assert.equal(sbPreview.json().nodes[1].labels.Enabled, 'false');
 
     // 5. Verify context (`response` vs `null`) + request-time cache control (cacheEnabled true vs false)
     const responseInspectScript = `
 export default function (content, { lib, platform, response }) {
-  const cfg = lib.yaml.safeLoad(content);
+  const cfg = lib.yaml.load(content);
   const nodes = lib.createMihomo().parse(cfg.proxies || []);
   const stamp = String(Date.now()) + '-' + lib.uuid().slice(0, 6);
   const hasResp = response !== null && response.status === 200 ? 'yes' : 'no';
   return nodes.map((n) => {
-    n.nodeMeta.label.RunStamp = stamp;
-    n.nodeMeta.label.HasResp = hasResp;
-    n.nodeMeta.label.Platform = platform;
+    n.labels.RunStamp = stamp;
+    n.labels.HasResp = hasResp;
+    n.labels.Platform = platform;
     return n;
   });
 }
@@ -478,7 +478,7 @@ export default function (content, { lib, platform, response }) {
         subscriptionIds: [mhSource.id],
         scriptBinding: {
           mode: 'anonymous',
-          anonymousCode: `export default function(nodes) { return nodes.filter((n) => n.nodeMeta?.label?.Enabled !== "false"); }`,
+          anonymousCode: `export default function(nodes) { return nodes.filter((n) => n.labels?.Enabled !== "false"); }`,
         },
       },
     });
@@ -619,7 +619,7 @@ export async function produce({ lib, user, response }) {
         scriptBinding: {
           mode: 'anonymous',
           anonymousCode: `export default function(content, { lib }) {
-            const nodes = lib.createMihomo().parse(lib.yaml.safeLoad(content).proxies);
+            const nodes = lib.createMihomo().parse(lib.yaml.load(content).proxies);
             nodes[0].nodeMeta.id = "${selectorNode.id}";
             return nodes;
           }`,
@@ -660,14 +660,14 @@ export async function produce({ lib, user, response }) {
     // cachedSrc passed real HTTP response to subscribe script
     const cachedNode1 = body1.proxies.find((p) => p.nodeMeta?.subscriptionId === cachedSrc.id);
     assert.ok(cachedNode1);
-    assert.equal(cachedNode1.nodeMeta.label.HasResp, 'yes');
-    assert.equal(cachedNode1.nodeMeta.label.Platform, 'mihomo');
-    const firstStamp = cachedNode1.nodeMeta.label.RunStamp;
+    assert.equal(cachedNode1.labels.HasResp, 'yes');
+    assert.equal(cachedNode1.labels.Platform, 'mihomo');
+    const firstStamp = cachedNode1.labels.RunStamp;
 
     // Second request hits cache -> exact same RunStamp!
     const pull2 = await app.inject({ method: 'GET', url: `/sub/${token}` });
     const cachedNode2 = pull2.json().proxies.find((p) => p.nodeMeta?.subscriptionId === cachedSrc.id);
-    assert.equal(cachedNode2.nodeMeta.label.RunStamp, firstStamp);
+    assert.equal(cachedNode2.labels.RunStamp, firstStamp);
 
     // Disable caching on cachedSrc -> two requests produce DIFFERENT RunStamps!
     await app.inject({
@@ -678,8 +678,8 @@ export async function produce({ lib, user, response }) {
     });
     const pull3 = await app.inject({ method: 'GET', url: `/sub/${token}` });
     const pull4 = await app.inject({ method: 'GET', url: `/sub/${token}` });
-    const stamp3 = pull3.json().proxies.find((p) => p.nodeMeta?.subscriptionId === cachedSrc.id).nodeMeta.label.RunStamp;
-    const stamp4 = pull4.json().proxies.find((p) => p.nodeMeta?.subscriptionId === cachedSrc.id).nodeMeta.label.RunStamp;
+    const stamp3 = pull3.json().proxies.find((p) => p.nodeMeta?.subscriptionId === cachedSrc.id).labels.RunStamp;
+    const stamp4 = pull4.json().proxies.find((p) => p.nodeMeta?.subscriptionId === cachedSrc.id).labels.RunStamp;
     assert.notEqual(stamp3, stamp4);
 
     // 7. Inline preview endpoint for Anonymous Script Workspace (node & node_group)

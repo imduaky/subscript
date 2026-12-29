@@ -2,6 +2,7 @@
 node_modules/
 dist/
 frontend/dist/
+site/
 data/
 *.db
 *.sqlite

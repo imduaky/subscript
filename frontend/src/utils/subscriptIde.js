@@ -17,7 +17,15 @@ function buildApiCatalog(isZh) {
   const t = (zh, en) => textByLang(zh, en, isZh);
 
   const libMembers = [
-    { label: 'yaml', type: 'namespace', detail: 'YAML', info: t('YAML 解析与序列化（safeLoad / load / dump / safeDump）', 'YAML parser & serializer (safeLoad / load / dump / safeDump)') },
+    { label: 'yaml', type: 'namespace', detail: 'YAML (js-yaml v4)', info: t('完整 js-yaml v4 解析与序列化（load / loadAll / dump / Type / Schema 等）', 'Full js-yaml v4 parser & serializer (load / loadAll / dump / Type / Schema / ...)') },
+    { label: 'jsonc', type: 'namespace', detail: 'JSONC (jsonc-parser)', info: t('支持注释与尾逗号的 JSONC 解析、格式化与 AST 编辑工具', 'JSONC parser, comment stripper, formatter, and AST edit helpers (jsonc-parser)') },
+    { label: 'createResolver', type: 'function', detail: '(address, opts?) => Resolver', apply: 'createResolver(', info: t('创建受控 DNS 解析器（支持 UDP / TCP / DoH / DoT、ECS 子网与 TTL 缓存）', 'Create a guarded DNS resolver supporting UDP / TCP / DoH / DoT, ECS subnet, and TTL caching') },
+    { label: 'ip', type: 'namespace', detail: 'IP & CIDR & GeoIP', info: t('IPv4/IPv6 与 CIDR 计算工具（ip-address / cidr-tools）及离线 GeoIP 查询', 'IPv4/IPv6 & CIDR utilities (ip-address / cidr-tools) plus offline GeoIP lookup') },
+    { label: 'region', type: 'namespace', detail: 'Region (ISO 3166-1)', info: t('ISO 3166-1 国家/地区代码转换、国旗与节点名地区识别工具', 'ISO 3166-1 country/region code conversion, flags, and node-name region detection') },
+    { label: 'crypto', type: 'namespace', detail: 'Crypto', info: t('摘要哈希、HMAC、随机字节、UUID v4/v5 及 Base64URL/Hex 编解码', 'Hashing, HMAC, random bytes, UUID v4/v5, and Base64URL/Hex encoding utilities') },
+    { label: 'url', type: 'namespace', detail: 'URL', info: t('URL 解析、拼接、Query 编解码与 URI 组件转义工具', 'URL parsing, formatting, query string parsing/serialization, and URI encoding') },
+    { label: 'cache', type: 'namespace', detail: 'GlobalCache', info: t('全局共享持久化 KV 缓存（get / set / has / delete / del / chain）', 'Global shared persistent KV cache (get / set / has / delete / del / chain)') },
+    { label: 'createCache', type: 'function', detail: '(namespaceOrOpts?, opts?) => ScopedCache', apply: 'createCache(', info: t('创建脚本级或 Pipeline 级隔离 KV 缓存（get / set / has / delete / del / clear）', 'Create an isolated KV cache scoped to current script or pipeline (get / set / has / delete / del / clear)') },
     { label: 'createSingBox', type: 'function', detail: '(opts?) => SingBox', apply: 'createSingBox()', info: t('创建 Sing-box 转换/解析实例；未传版本时自动使用请求 UA 版本或最新版', 'Create Sing-box instance (auto-detects request UA version or defaults to latest)') },
     { label: 'createMihomo', type: 'function', detail: '(opts?) => Mihomo', apply: 'createMihomo()', info: t('创建 Mihomo 转换/解析实例；支持 .parse() / .produce() / .produceSplit() / .ua', 'Create Mihomo instance supporting .parse(), .produce(), .produceSplit(), and .ua') },
     { label: 'parseNodes', type: 'function', detail: '(text, opts?) => { nodes, warnings }', apply: 'parseNodes(', info: t('解析代理链接、Base64、Sing-box JSON、Mihomo YAML 或内部格式', 'Parse proxy URIs, Base64, Sing-box JSON, Mihomo YAML, or internal format') },
@@ -32,15 +40,125 @@ function buildApiCatalog(isZh) {
     { label: 'detectCycles', type: 'function', detail: '(nodes, opts?) => { hasCycles, cycles }', apply: 'detectCycles(', info: t('检测策略节点与节点组之间的循环引用', 'Detect reference cycles across strategy nodes and node groups') },
     { label: 'createHttpFetcher', type: 'function', detail: '(opts?) => HttpFetcher', apply: 'createHttpFetcher()', info: t('受控外部 HTTP(S) 请求器，调用前必须链式显式调用 .trust()', 'Guarded HTTP(S) fetcher; requires explicit .trust() in chain') },
     { label: 'createGithubFetcher', type: 'function', detail: '(opts?) => GithubFetcher', apply: 'createGithubFetcher()', info: t('GitHub 原始文件拉取器（.get().user().repo().branch().file().ret()）', 'GitHub raw file fetcher (.get().user().repo().branch().file().ret())') },
-    { label: 'createCache', type: 'function', detail: '({ ttl? }) => CacheChain', apply: 'createCache({ ttl: 300 })', info: t('带过期策略的脚本级缓存链（.get(key, loader).resolve()）', 'TTL-backed cache chain (.get(key, loader).resolve())') },
     { label: 'evalScript', type: 'function', detail: '(code, { args? }) => any', apply: 'evalScript(', info: t('在同一隔离环境中执行辅助脚本片段', 'Evaluate helper JS code inside the current sandbox') },
   ];
 
   const yamlMembers = [
-    { label: 'safeLoad', type: 'function', detail: '(yamlStr) => any', apply: 'safeLoad(', info: t('安全解析 YAML 文本为 JS 对象', 'Safely parse a YAML string into a JS object') },
-    { label: 'load', type: 'function', detail: '(yamlStr) => any', apply: 'load(', info: t('解析 YAML 文本为 JS 对象', 'Parse a YAML string into a JS object') },
-    { label: 'safeDump', type: 'function', detail: '(data, opts?) => string', apply: 'safeDump(', info: t('将 JS 对象序列化为 YAML 文本', 'Serialize a JS object to a YAML string') },
-    { label: 'dump', type: 'function', detail: '(data, opts?) => string', apply: 'dump(', info: t('将 JS 对象序列化为 YAML 文本', 'Serialize a JS object to a YAML string') },
+    { label: 'load', type: 'function', detail: '(yamlStr, opts?) => any', apply: 'load(', info: t('解析单个 YAML 文档为 JS 对象（js-yaml v4 默认安全）', 'Parse a single YAML document into a JS value (safe by default in js-yaml v4)') },
+    { label: 'loadAll', type: 'function', detail: '(yamlStr, iterator?, opts?) => any[]', apply: 'loadAll(', info: t('解析多文档 YAML 文本', 'Parse a multi-document YAML stream') },
+    { label: 'dump', type: 'function', detail: '(data, opts?) => string', apply: 'dump(', info: t('将 JS 对象序列化为 YAML 文本', 'Serialize a JS value to a YAML string') },
+    { label: 'Type', type: 'class', detail: 'class Type', info: t('自定义 YAML 标签类型构造器', 'Custom YAML tag type constructor') },
+    { label: 'Schema', type: 'class', detail: 'class Schema', info: t('自定义 YAML Schema 构造器', 'Custom YAML Schema constructor') },
+    { label: 'FAILSAFE_SCHEMA', type: 'constant', detail: 'Schema', info: t('仅支持字符串、序列与映射的 YAML Schema', 'YAML Schema supporting only strings, sequences, and mappings') },
+    { label: 'JSON_SCHEMA', type: 'constant', detail: 'Schema', info: t('仅支持 JSON 类型的 YAML Schema', 'YAML Schema supporting JSON types only') },
+    { label: 'CORE_SCHEMA', type: 'constant', detail: 'Schema', info: t('YAML 1.2 Core Schema', 'YAML 1.2 Core Schema') },
+    { label: 'DEFAULT_SCHEMA', type: 'constant', detail: 'Schema', info: t('js-yaml 默认安全 Schema', 'Default safe js-yaml Schema') },
+    { label: 'YAMLException', type: 'class', detail: 'class YAMLException', info: t('YAML 解析与序列化异常类型', 'YAML parse/dump exception class') },
+    { label: 'types', type: 'property', detail: 'Record<string, Type>', info: t('内置 YAML 类型定义集合', 'Built-in YAML tag type definitions') },
+  ];
+
+  const jsoncMembers = [
+    { label: 'parse', type: 'function', detail: '(text, errors?, opts?) => any', apply: 'parse(', info: t('解析带注释/尾逗号的 JSONC 文本为 JS 对象', 'Parse JSONC text (with comments/trailing commas) into a JS value') },
+    { label: 'parseTree', type: 'function', detail: '(text, errors?, opts?) => Node', apply: 'parseTree(', info: t('将 JSONC 文本解析为位置感知 AST', 'Parse JSONC text into a location-aware AST') },
+    { label: 'stripComments', type: 'function', detail: '(text, replaceCh?) => string', apply: 'stripComments(', info: t('移除 JSONC 文本中的注释', 'Strip comments from a JSONC string') },
+    { label: 'format', type: 'function', detail: '(text, range?, opts?) => Edit[]', apply: 'format(', info: t('计算 JSONC 格式化编辑指令', 'Compute formatting edits for a JSONC document') },
+    { label: 'modify', type: 'function', detail: '(text, path, value, opts?) => Edit[]', apply: 'modify(', info: t('计算保留注释的定点修改编辑指令', 'Compute comment-preserving modification edits at a JSON path') },
+    { label: 'applyEdits', type: 'function', detail: '(text, edits) => string', apply: 'applyEdits(', info: t('将 format/modify 生成的编辑指令应用到文本', 'Apply edits returned by format() or modify() to text') },
+    { label: 'findNodeAtLocation', type: 'function', detail: '(root, path) => Node | undefined', apply: 'findNodeAtLocation(', info: t('在 JSONC AST 中按路径查找节点', 'Find an AST node at the given JSON path') },
+    { label: 'getNodeValue', type: 'function', detail: '(node) => any', apply: 'getNodeValue(', info: t('提取 JSONC AST 节点的 JS 值', 'Extract the JS value of a JSONC AST node') },
+    { label: 'printParseErrorCode', type: 'function', detail: '(code) => string', apply: 'printParseErrorCode(', info: t('将 JSONC 解析错误码转换为可读名称', 'Convert a JSONC ParseErrorCode to a readable string') },
+    { label: 'ParseErrorCode', type: 'constant', detail: 'enum', info: t('JSONC 解析错误码枚举', 'JSONC parse error code enum') },
+    { label: 'SyntaxKind', type: 'constant', detail: 'enum', info: t('JSONC 词法标记类型枚举', 'JSONC scanner syntax kind enum') },
+    { label: 'visit', type: 'function', detail: '(text, visitor, opts?) => any', apply: 'visit(', info: t('流式遍历 JSONC 语法事件', 'Visit JSONC syntax tokens in streaming order') },
+  ];
+
+  const resolverMembers = [
+    { label: 'type', type: 'property', detail: "'udp' | 'tcp' | 'doh' | 'dot'", info: t('解析器传输协议类型', 'Resolver transport protocol type') },
+    { label: 'address', type: 'property', detail: 'string', info: t('规范化后的解析器地址', 'Normalized resolver address') },
+    { label: 'host', type: 'property', detail: 'string', info: t('上游 DNS 服务器主机名或 IP', 'Upstream DNS server host or IP') },
+    { label: 'port', type: 'property', detail: 'number', info: t('上游 DNS 服务器端口', 'Upstream DNS server port') },
+    { label: 'path', type: 'property', detail: 'string', info: t('DoH 请求路径（非 DoH 时为空字符串）', 'DoH request path (empty string for non-DoH)') },
+    { label: 'timeout', type: 'property', detail: 'number', info: t('查询超时时间（毫秒）', 'Query timeout in milliseconds') },
+    { label: 'subnet', type: 'property', detail: 'string', info: t('默认 EDNS Client Subnet (ECS) 子网', 'Default EDNS Client Subnet (ECS) prefix') },
+    { label: 'cache', type: 'property', detail: 'boolean', info: t('是否启用 TTL 结果缓存', 'Whether TTL result caching is enabled') },
+    { label: 'r', type: 'function', detail: '(domain, opts?) => Promise<string[]>', apply: 'r(', info: t('并发查询 A 与 AAAA 记录（类似 getaddrinfo），返回去重后的 IP 字符串数组（单栈失败时容错）', 'Resolve A + AAAA concurrently (like getaddrinfo), returning a deduplicated flat IP string array (tolerates single-family failure)') },
+    { label: 'rA', type: 'function', detail: '(domain, opts?) => Promise<DnsResponse>', apply: 'rA(', info: t('查询 IPv4 A 记录，返回单条 DNS 响应 { question, answer, authorized, rcode, cached }', 'Resolve IPv4 A records; returns single DnsResponse { question, answer, authorized, rcode, cached }') },
+    { label: 'rAAAA', type: 'function', detail: '(domain, opts?) => Promise<DnsResponse>', apply: 'rAAAA(', info: t('查询 IPv6 AAAA 记录，返回单条 DNS 响应 { question, answer, authorized, rcode, cached }', 'Resolve IPv6 AAAA records; returns single DnsResponse { question, answer, authorized, rcode, cached }') },
+  ];
+
+  const ipMembers = [
+    { label: 'Address4', type: 'class', detail: 'class Address4', info: t('ip-address IPv4 地址/CIDR 类', 'ip-address IPv4 address/CIDR class') },
+    { label: 'Address6', type: 'class', detail: 'class Address6', info: t('ip-address IPv6 地址/CIDR 类', 'ip-address IPv6 address/CIDR class') },
+    { label: 'AddressError', type: 'class', detail: 'class AddressError', info: t('IP 地址解析错误类型', 'IP address parse error class') },
+    { label: 'v6', type: 'namespace', detail: 'object', info: t('ip-address IPv6 辅助工具集', 'ip-address IPv6 helper namespace') },
+    { label: 'containsCidr', type: 'function', detail: '(a, b) => boolean', apply: 'containsCidr(', info: t('判断 CIDR a 是否完全包含 b（cidr-tools）', 'Check if CIDR a contains CIDR b (cidr-tools)') },
+    { label: 'excludeCidr', type: 'function', detail: '(a, b) => string[]', apply: 'excludeCidr(', info: t('从 CIDR 列表 a 中排除 b（cidr-tools）', 'Exclude CIDR(s) b from a (cidr-tools)') },
+    { label: 'expandCidr', type: 'function', detail: '(cidr) => Iterable<string>', apply: 'expandCidr(', info: t('展开 CIDR 中的全部 IP 地址（cidr-tools）', 'Expand all IP addresses in a CIDR block (cidr-tools)') },
+    { label: 'mergeCidr', type: 'function', detail: '(cidrs) => string[]', apply: 'mergeCidr(', info: t('合并相邻或重叠的 CIDR 列表（cidr-tools）', 'Merge adjacent or overlapping CIDRs (cidr-tools)') },
+    { label: 'normalizeCidr', type: 'function', detail: '(cidr) => string', apply: 'normalizeCidr(', info: t('规范化 CIDR 表示形式（cidr-tools）', 'Normalize CIDR string representation (cidr-tools)') },
+    { label: 'overlapCidr', type: 'function', detail: '(a, b) => boolean', apply: 'overlapCidr(', info: t('判断两个 CIDR 是否存在重叠（cidr-tools）', 'Check if two CIDRs overlap (cidr-tools)') },
+    { label: 'parseCidr', type: 'function', detail: '(cidr) => CidrParts', apply: 'parseCidr(', info: t('解析 CIDR 为起止整数范围与版本（cidr-tools）', 'Parse CIDR into start/end BigInt range and version (cidr-tools)') },
+    { label: 'parse', type: 'function', detail: '(raw) => Address4 | Address6', apply: 'parse(', info: t('自动识别并解析 IPv4/IPv6 地址或 CIDR', 'Auto-detect and parse an IPv4 or IPv6 address/CIDR') },
+    { label: 'isValid', type: 'function', detail: '(raw) => boolean', apply: 'isValid(', info: t('判断是否为合法 IPv4/IPv6 地址或 CIDR', 'Check whether input is a valid IPv4/IPv6 address or CIDR') },
+    { label: 'isV4', type: 'function', detail: '(raw) => boolean', apply: 'isV4(', info: t('判断是否为合法 IPv4 地址或 CIDR', 'Check whether input is a valid IPv4 address or CIDR') },
+    { label: 'isV6', type: 'function', detail: '(raw) => boolean', apply: 'isV6(', info: t('判断是否为合法 IPv6 地址或 CIDR', 'Check whether input is a valid IPv6 address or CIDR') },
+    { label: 'isPrivate', type: 'function', detail: '(raw) => boolean', apply: 'isPrivate(', info: t('判断 IP 是否属于内网/保留地址段', 'Check whether IP belongs to a private or reserved range') },
+    { label: 'cidr', type: 'function', detail: '(raw) => CidrInfo', apply: 'cidr(', info: t('计算 CIDR 详情（version / network / start / end / prefixLength / size）', 'Compute CIDR info (version, network, start, end, prefixLength, size)') },
+    { label: 'inCidr', type: 'function', detail: '(ip, cidr) => boolean', apply: 'inCidr(', info: t('判断指定 IP 是否位于给定 CIDR 网段内', 'Test if an IP address is inside the given CIDR subnet') },
+    { label: 'country', type: 'function', detail: '(ip) => string | null', apply: 'country(', info: t('查询 IP 所属国家/地区 ISO CCA2 代码（离线 MMDB）', 'Lookup ISO CCA2 country code for an IP (offline MMDB)') },
+    { label: 'geo', type: 'function', detail: '(ip) => object | null', apply: 'geo(', info: t('查询 IP 完整 GeoIP MMDB 记录对象', 'Lookup full GeoIP MMDB record object for an IP') },
+  ];
+
+  const regionMembers = [
+    { label: 'cca2ToCca3', type: 'function', detail: '(code) => string | null', apply: 'cca2ToCca3(', info: t('将两位国家代码（如 HK）转换为三位代码（HKG）', 'Convert ISO CCA2 code (e.g. HK) to CCA3 (HKG)') },
+    { label: 'cca3ToCca2', type: 'function', detail: '(code) => string | null', apply: 'cca3ToCca2(', info: t('将三位国家代码（如 HKG）转换为两位代码（HK）', 'Convert ISO CCA3 code (e.g. HKG) to CCA2 (HK)') },
+    { label: 'flag', type: 'function', detail: '(code) => string', apply: 'flag(', info: t('根据 CCA2/CCA3 返回国旗 Emoji', 'Return flag emoji for a CCA2 or CCA3 code') },
+    { label: 'name', type: 'function', detail: '(code, lang?) => string', apply: 'name(', info: t('获取地区英文或中文名称（lang="zh" 返回中文）', 'Return region name in English or Chinese (pass "zh" for Chinese)') },
+    { label: 'info', type: 'function', detail: '(code) => RegionInfo | null', apply: 'info(', info: t('返回地区完整信息 { cca2, cca3, name, zhName, flag }', 'Return full region record { cca2, cca3, name, zhName, flag }') },
+    { label: 'detect', type: 'function', detail: '(text) => RegionInfo | null', apply: 'detect(', info: t('从节点名称或文本中识别地区（支持国旗/中英文地名/IATA/CCA 代码）', 'Detect region from node name or text (flags, names, IATA, CCA2/CCA3)') },
+    { label: 'list', type: 'function', detail: '() => RegionInfo[]', apply: 'list()', info: t('列出全部 ISO 3166-1 地区记录', 'List all ISO 3166-1 region records') },
+  ];
+
+  const cryptoMembers = [
+    { label: 'hash', type: 'function', detail: '(alg, data, encoding?) => string', apply: 'hash(', info: t('计算指定算法的摘要哈希（默认 hex）', 'Compute cryptographic hash with the specified algorithm (default hex)') },
+    { label: 'md5', type: 'function', detail: '(data, encoding?) => string', apply: 'md5(', info: t('计算 MD5 摘要', 'Compute MD5 digest') },
+    { label: 'sha1', type: 'function', detail: '(data, encoding?) => string', apply: 'sha1(', info: t('计算 SHA-1 摘要', 'Compute SHA-1 digest') },
+    { label: 'sha256', type: 'function', detail: '(data, encoding?) => string', apply: 'sha256(', info: t('计算 SHA-256 摘要', 'Compute SHA-256 digest') },
+    { label: 'sha512', type: 'function', detail: '(data, encoding?) => string', apply: 'sha512(', info: t('计算 SHA-512 摘要', 'Compute SHA-512 digest') },
+    { label: 'hmac', type: 'function', detail: '(alg, key, data, encoding?) => string', apply: 'hmac(', info: t('计算 HMAC 消息认证码', 'Compute HMAC digest') },
+    { label: 'randomBytes', type: 'function', detail: '(size?, encoding?) => string', apply: 'randomBytes(', info: t('生成加密安全随机字节字符串（默认 16 字节 hex）', 'Generate cryptographically secure random bytes (default 16 bytes hex)') },
+    { label: 'uuid', type: 'function', detail: '() => string', apply: 'uuid()', info: t('生成随机 UUID v4', 'Generate a random UUID v4') },
+    { label: 'uuidv4', type: 'function', detail: '() => string', apply: 'uuidv4()', info: t('生成随机 UUID v4', 'Generate a random UUID v4') },
+    { label: 'uuidv5', type: 'function', detail: '(name, namespace?) => string', apply: 'uuidv5(', info: t('基于名称与命名空间（dns/url/oid/x500 或 UUID）生成确定性 UUID v5', 'Generate deterministic UUID v5 from name and namespace (dns/url/oid/x500 or UUID)') },
+    { label: 'base64UrlEncode', type: 'function', detail: '(str) => string', apply: 'base64UrlEncode(', info: t('UTF-8 字符串转 Base64URL 编码', 'Encode UTF-8 string to Base64URL') },
+    { label: 'base64UrlDecode', type: 'function', detail: '(str) => string', apply: 'base64UrlDecode(', info: t('Base64URL 解码为 UTF-8 字符串', 'Decode Base64URL string to UTF-8') },
+    { label: 'hexEncode', type: 'function', detail: '(str) => string', apply: 'hexEncode(', info: t('UTF-8 字符串转十六进制编码', 'Encode UTF-8 string to hex') },
+    { label: 'hexDecode', type: 'function', detail: '(str) => string', apply: 'hexDecode(', info: t('十六进制字符串解码为 UTF-8', 'Decode hex string to UTF-8') },
+  ];
+
+  const urlMembers = [
+    { label: 'parse', type: 'function', detail: '(urlStr, base?) => ParsedUrl', apply: 'parse(', info: t('解析 URL 为协议、主机、端口、路径与查询参数对象', 'Parse URL into protocol, host, port, pathname, and query object') },
+    { label: 'format', type: 'function', detail: '(parts) => string', apply: 'format(', info: t('将 URL 组件对象重新格式化为完整 URL 字符串', 'Format URL parts object back into a URL string') },
+    { label: 'parseQuery', type: 'function', detail: '(qs) => Record<string, string | string[]>', apply: 'parseQuery(', info: t('解析 URL Query 字符串为键值对象', 'Parse URL query string into a key-value map') },
+    { label: 'stringifyQuery', type: 'function', detail: '(obj) => string', apply: 'stringifyQuery(', info: t('将键值对象序列化为 URL Query 字符串', 'Serialize a key-value object into a URL query string') },
+    { label: 'encode', type: 'function', detail: '(str) => string', apply: 'encode(', info: t('URI 组件编码（encodeURIComponent）', 'Encode URI component (encodeURIComponent)') },
+    { label: 'decode', type: 'function', detail: '(str) => string', apply: 'decode(', info: t('URI 组件解码（decodeURIComponent）', 'Decode URI component (decodeURIComponent)') },
+  ];
+
+  const globalCacheMembers = [
+    { label: 'get', type: 'function', detail: '(key, loader?, { ttl? }) => Promise<any>', apply: 'get(', info: t('读取全局缓存；未命中且提供 loader 时自动加载并回填', 'Read from global cache; invokes loader and stores result on miss') },
+    { label: 'set', type: 'function', detail: '(key, val, { ttl? }) => Promise<boolean>', apply: 'set(', info: t('写入全局持久化缓存（默认 TTL 300 秒）', 'Write value to global persistent cache (default TTL 300s)') },
+    { label: 'has', type: 'function', detail: '(key) => Promise<boolean>', apply: 'has(', info: t('检查全局缓存键是否存在且未过期', 'Check whether a non-expired key exists in global cache') },
+    { label: 'delete', type: 'function', detail: '(key) => Promise<boolean>', apply: 'delete(', info: t('删除指定全局缓存键', 'Delete a key from global cache') },
+    { label: 'del', type: 'function', detail: '(key) => Promise<boolean>', apply: 'del(', info: t('delete() 的别名', 'Alias of delete()') },
+    { label: 'chain', type: 'function', detail: '({ ttl? }) => CacheChain', apply: 'chain()', info: t('创建链式批量缓存加载器（.get(key, loader).resolve()）', 'Create a chained batch cache loader (.get(key, loader).resolve())') },
+  ];
+
+  const cacheChainMembers = [
+    { label: 'get', type: 'function', detail: '(key, loader, opts?) => CacheChain', apply: 'get(', info: t('注册缓存键及未命中时的异步加载器', 'Register cache key and miss loader') },
+    { label: 'resolve', type: 'function', detail: '() => Promise<Record<string, any>>', apply: 'resolve()', info: t('解析并返回所有缓存键值映射', 'Resolve and return all queued cache keys') },
+    { label: 'then', type: 'function', detail: '(onFulfilled, onRejected?) => Promise', apply: 'then(', info: t('作为 Thenable 直接 await 或链式处理结果', 'Thenable hook for direct await or promise chaining') },
+    { label: 'catch', type: 'function', detail: '(onRejected) => Promise', apply: 'catch(', info: t('捕获批量缓存加载异常', 'Catch errors during batch cache resolution') },
   ];
 
   const uaMembers = [
@@ -114,26 +232,33 @@ function buildApiCatalog(isZh) {
   ];
 
   const cacheMembers = [
-    { label: 'get', type: 'function', detail: '(key, loader, opts?) => CacheChain', apply: 'get(', info: t('注册缓存键及未命中时的异步加载器', 'Register cache key and miss loader') },
-    { label: 'resolve', type: 'function', detail: '() => Promise<Record<string, string>>', apply: 'resolve()', info: t('解析并返回所有缓存键值映射', 'Resolve all queued cache keys') },
+    { label: 'namespace', type: 'property', detail: 'string', info: t('当前隔离缓存命名空间', 'Namespace of this isolated cache instance') },
+    { label: 'scope', type: 'property', detail: "'script' | 'pipeline'", info: t('缓存隔离作用域（script 或 pipeline）', 'Cache isolation scope (script or pipeline)') },
+    { label: 'defaultTtl', type: 'property', detail: 'number', info: t('默认过期时间（秒）', 'Default TTL in seconds') },
+    { label: 'get', type: 'function', detail: '(key, loader?, { ttl? }) => Promise<any>', apply: 'get(', info: t('读取隔离缓存；未命中且提供 loader 时自动加载并存储', 'Read from scoped cache; runs loader and persists on miss') },
+    { label: 'set', type: 'function', detail: '(key, val, { ttl? }) => Promise<boolean>', apply: 'set(', info: t('写入隔离缓存键值', 'Store a value in this scoped cache') },
+    { label: 'has', type: 'function', detail: '(key) => Promise<boolean>', apply: 'has(', info: t('检查隔离缓存中是否存在该键', 'Check whether key exists in this scoped cache') },
+    { label: 'delete', type: 'function', detail: '(key) => Promise<boolean>', apply: 'delete(', info: t('删除隔离缓存中的指定键', 'Delete a key from this scoped cache') },
+    { label: 'del', type: 'function', detail: '(key) => Promise<boolean>', apply: 'del(', info: t('delete() 的别名', 'Alias of delete()') },
+    { label: 'clear', type: 'function', detail: '() => Promise<number>', apply: 'clear()', info: t('清空当前命名空间下的全部缓存键并返回清理条数', 'Clear all keys in this scoped namespace and return deleted count') },
   ];
 
   const internalNodeMembers = [
     { label: 'name', type: 'property', detail: 'string', info: t('节点显示名称', 'Node display name') },
     { label: 'type', type: 'property', detail: 'string', info: t('协议类型（shadowsocks / vmess / vless / trojan / hysteria2 等）', 'Protocol type (shadowsocks, vmess, vless, trojan, hysteria2, etc.)') },
     { label: 'config', type: 'property', detail: 'object', info: t('协议规范化配置对象（server / server_port / tls / transport 等）', 'Canonical protocol config object (server, server_port, tls, transport, ...)') },
-    { label: 'nodeMeta', type: 'property', detail: 'NodeMeta', info: t('节点元信息（id / label / isPrivate / notes / subscriptionId）', 'Node metadata (id, label, isPrivate, notes, subscriptionId)') },
-    { label: 'overrides', type: 'property', detail: 'Record<string, any>', info: t('按平台绑定的命名覆写引用', 'Named override bindings keyed by target platform') },
-    { label: 'anonymousOverrides', type: 'property', detail: 'Record<string, any>', info: t('按平台保留的匿名覆写（含解析保留的专有字段）', 'Platform-specific anonymous overrides (including unmapped fields)') },
+    { label: 'labels', type: 'property', detail: 'Record<string, string>', info: t('节点标签字典（值必须为无空格字符串，如 Location = "HKG"）', 'Node labels map (string values without spaces, e.g. Location = "HKG")') },
+    { label: 'nodeMeta', type: 'property', detail: 'NodeMeta', info: t('节点元信息（id / isPrivate / notes / subscriptionId / overrides / anonymousOverrides）', 'Node metadata (id, isPrivate, notes, subscriptionId, overrides, anonymousOverrides)') },
   ];
 
   const nodeMetaMembers = [
-    { label: 'label', type: 'property', detail: 'Record<string, string>', info: t('节点标签字典（值必须为无空格字符串，如 Location = "HKG"）', 'Node labels map (string values without spaces, e.g. Location = "HKG")') },
     { label: 'id', type: 'property', detail: 'string', info: t('节点唯一 ID', 'Unique node ID') },
     { label: 'isPrivate', type: 'property', detail: 'boolean', info: t('是否为用户私有节点', 'Whether node is user-private') },
     { label: 'notes', type: 'property', detail: 'string', info: t('节点备注信息', 'Optional node notes') },
     { label: 'subscriptionId', type: 'property', detail: 'string', info: t('来源订阅源 ID（仅订阅源节点）', 'Origin subscription source ID') },
     { label: 'subscriptionName', type: 'property', detail: 'string', info: t('来源订阅源名称（仅订阅源节点）', 'Origin subscription source name') },
+    { label: 'overrides', type: 'property', detail: 'Record<string, any>', info: t('按平台绑定的命名覆写引用', 'Named override bindings keyed by target platform') },
+    { label: 'anonymousOverrides', type: 'property', detail: 'Record<string, any>', info: t('按平台保留的匿名覆写（含解析保留的专有字段）', 'Platform-specific anonymous overrides (including unmapped fields)') },
   ];
 
   const userMembers = [
@@ -153,9 +278,19 @@ function buildApiCatalog(isZh) {
   ];
 
   const requestResponseMembers = [
-    { label: 'write', type: 'function', detail: '(data, { contentType?, statusCode?, headers? }) => void', apply: 'write(', info: t('向 HTTP 响应追加输出内容（支持多次调用累加）', 'Append chunk to HTTP response body (supports chained calls)') },
-    { label: 'writeCode', type: 'function', detail: '(statusCode) => void', apply: 'writeCode(', info: t('设置 HTTP 响应状态码', 'Set HTTP response status code') },
-    { label: 'setHeader', type: 'function', detail: '(name, value) => void', apply: 'setHeader(', info: t('设置单个 HTTP 响应头', 'Set an HTTP response header') },
+    { label: 'statusCode', type: 'property', detail: 'number', info: t('读取或设置 HTTP 响应状态码（Fastify 风格）', 'Get or set HTTP response status code (Fastify-style)') },
+    { label: 'code', type: 'function', detail: '(statusCode) => Response', apply: 'code(', info: t('设置 HTTP 响应状态码并支持链式调用', 'Set HTTP status code (chainable)') },
+    { label: 'status', type: 'function', detail: '(statusCode) => Response', apply: 'status(', info: t('code() 的别名，设置 HTTP 状态码', 'Alias of code(), sets HTTP status code') },
+    { label: 'header', type: 'function', detail: '(name, value) => Response', apply: 'header(', info: t('设置单个 HTTP 响应头并支持链式调用', 'Set a single HTTP response header (chainable)') },
+    { label: 'headers', type: 'function', detail: '(obj) => Response', apply: 'headers(', info: t('批量设置多个 HTTP 响应头并支持链式调用', 'Set multiple HTTP response headers (chainable)') },
+    { label: 'getHeader', type: 'function', detail: '(name) => string | string[] | undefined', apply: 'getHeader(', info: t('获取已设置的指定响应头值', 'Get a previously set response header') },
+    { label: 'getHeaders', type: 'function', detail: '() => Record<string, string | string[]>', apply: 'getHeaders()', info: t('获取当前全部已设置的响应头浅拷贝', 'Get a shallow copy of all response headers') },
+    { label: 'hasHeader', type: 'function', detail: '(name) => boolean', apply: 'hasHeader(', info: t('判断是否已设置指定响应头', 'Check whether a response header has been set') },
+    { label: 'removeHeader', type: 'function', detail: '(name) => Response', apply: 'removeHeader(', info: t('移除指定响应头并支持链式调用', 'Remove a response header (chainable)') },
+    { label: 'type', type: 'function', detail: '(contentType) => Response', apply: 'type(', info: t('设置 Content-Type 响应头并支持链式调用', 'Set the Content-Type header (chainable)') },
+    { label: 'redirect', type: 'function', detail: '(urlOrCode, maybeCodeOrUrl?) => Response', apply: 'redirect(', info: t('发送 HTTP 重定向响应（支持 redirect(url) 或 redirect(code, url)）', 'Send an HTTP redirect (supports redirect(url) or redirect(code, url))') },
+    { label: 'send', type: 'function', detail: '(payload) => Response', apply: 'send(', info: t('设置并替换整个 HTTP 响应体（对象自动 JSON 序列化）', 'Replace and send the full HTTP response body (auto-JSON for objects)') },
+    { label: 'write', type: 'function', detail: '(data, { contentType?, statusCode?, headers? }) => Response', apply: 'write(', info: t('向 HTTP 响应追加输出内容（支持多次调用与跨脚本累加）', 'Append chunk to HTTP response body (accumulates across chained calls/scripts)') },
   ];
 
   const fetchResponseMembers = [
@@ -178,9 +313,20 @@ function buildApiCatalog(isZh) {
   ];
 
   const requestObjMembers = [
+    { label: 'id', type: 'property', detail: 'string', info: t('Fastify 请求唯一追踪 ID', 'Fastify request trace ID') },
+    { label: 'method', type: 'property', detail: 'string', info: t('HTTP 请求方法（GET / POST 等）', 'HTTP request method (GET, POST, ...)') },
+    { label: 'url', type: 'property', detail: 'string', info: t('当前请求路径与查询字符串', 'Request URL path and query string') },
+    { label: 'originalUrl', type: 'property', detail: 'string', info: t('原始请求 URL', 'Original request URL') },
+    { label: 'protocol', type: 'property', detail: 'string', info: t('请求协议（http / https）', 'Request protocol (http / https)') },
+    { label: 'hostname', type: 'property', detail: 'string', info: t('不含端口的主机名', 'Request hostname without port') },
+    { label: 'host', type: 'property', detail: 'string', info: t('含端口的 Host 头值', 'Request Host header value (with optional port)') },
+    { label: 'port', type: 'property', detail: 'number | null', info: t('请求端口号（如有）', 'Request port number if available') },
+    { label: 'ip', type: 'property', detail: 'string', info: t('客户端来源 IP 地址', 'Client IP address') },
+    { label: 'ips', type: 'property', detail: 'string[]', info: t('代理链来源 IP 列表', 'Proxy chain client IP list') },
+    { label: 'headers', type: 'property', detail: 'Record<string, string>', info: t('小写键名的客户端请求头字典', 'Lowercased client request headers') },
     { label: 'query', type: 'property', detail: 'Record<string, string>', info: t('客户端请求的 URL Query 参数对象', 'Client request URL query parameters') },
-    { label: 'headers', type: 'property', detail: 'Record<string, string>', info: t('客户端请求头字典', 'Client request headers') },
-    { label: 'userAgent', type: 'property', detail: 'string', info: t('客户端原始 User-Agent 字符串', 'Client raw User-Agent string') },
+    { label: 'params', type: 'property', detail: 'Record<string, string>', info: t('路由路径参数对象', 'Route path parameters') },
+    { label: 'cookies', type: 'property', detail: 'Record<string, string>', info: t('已解析的请求 Cookie 字典', 'Parsed request cookies map') },
     { label: 'ua', type: 'property', detail: 'UaInfo', info: t('已解析的客户端 UA 对象', 'Parsed client UA object') },
   ];
 
@@ -205,6 +351,14 @@ function buildApiCatalog(isZh) {
   return {
     libMembers,
     yamlMembers,
+    jsoncMembers,
+    resolverMembers,
+    ipMembers,
+    regionMembers,
+    cryptoMembers,
+    urlMembers,
+    globalCacheMembers,
+    cacheChainMembers,
     uaMembers,
     semverMembers,
     labelMembers,
@@ -232,9 +386,11 @@ function inferVarTypes(docText) {
   const map = new Map();
   const patterns = [
     [/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*lib\.create(?:SingBox|Mihomo)\s*\(/g, 'platform'],
+    [/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*lib\.createResolver\s*\(/g, 'resolver'],
     [/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*lib\.createHttpFetcher\s*\(/g, 'http'],
     [/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*lib\.createGithubFetcher\s*\(/g, 'github'],
     [/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*lib\.createCache\s*\(/g, 'cache'],
+    [/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*lib\.cache\.chain\s*\(/g, 'cacheChain'],
     [/\.(?:map|filter|forEach|find)\s*\(\s*(?:\(\s*)?([A-Za-z_$][\w$]*)\s*(?:,|\)|=>)/g, 'internalNode'],
   ];
   for (const [re, kind] of patterns) {
@@ -273,8 +429,8 @@ function buildContextGlobals(scriptKind, isZh) {
       ...shared,
       { label: 'config', type: 'variable', detail: 'Record<string, any>', info: t('configure() 声明并解析后的生效配置项', 'Effective config values from configure()') },
       { label: 'user', type: 'namespace', detail: '{ id, proxies }', info: t('当前用户与可用节点集合（user.proxies()）', 'Current user & accessible proxies') },
-      { label: 'request', type: 'variable', detail: 'RequestInfo', info: t('HTTP 请求信息（query / headers / userAgent / ua）', 'HTTP request info') },
-      { label: 'response', type: 'variable', detail: 'ResponseWriter', info: t('响应写入器（write / writeCode / setHeader）', 'HTTP response writer') },
+      { label: 'request', type: 'variable', detail: 'RequestInfo', info: t('Fastify 风格 HTTP 请求对象（method / url / query / headers / ip / ua）', 'Fastify-aligned HTTP request object (method / url / query / headers / ip / ua)') },
+      { label: 'response', type: 'variable', detail: 'ResponseWriter', info: t('Fastify 风格响应对象（code / header / type / send / write / redirect）', 'Fastify-aligned response writer (code / header / type / send / write / redirect)') },
       { label: 'ua', type: 'variable', detail: 'UaInfo', info: t('已解析的客户端 User-Agent 对象', 'Parsed client User-Agent') },
       { label: 'prev', type: 'variable', detail: 'Record<string, any>', info: t('上游 Pipeline 脚本累积合并的返回结果', 'Merged return values from upstream pipeline scripts') },
     ];
@@ -334,7 +490,7 @@ function buildSnippets(scriptKind, isZh) {
         label: 'mihomo.parse',
         type: 'snippet',
         detail: t('Mihomo 模板', 'Mihomo template'),
-        apply: 'const cfg = lib.yaml.safeLoad(content);\nconst mihomo = lib.createMihomo();\nconst nodes = mihomo.parse([...(cfg?.proxies || [])]);',
+        apply: 'const cfg = lib.yaml.load(content);\nconst mihomo = lib.createMihomo();\nconst nodes = mihomo.parse([...(cfg?.proxies || [])]);',
         info: t('Mihomo 订阅解析代码片段', 'Mihomo subscription parse snippet'),
       },
       {
@@ -441,6 +597,12 @@ function resolveMemberCompletions(chainText, scriptKind, docText, catalog) {
   const cleaned = collapseCallArgs(chainText);
   if (cleaned === 'lib') return catalog.libMembers;
   if (cleaned === 'lib.yaml') return catalog.yamlMembers;
+  if (cleaned === 'lib.jsonc') return catalog.jsoncMembers;
+  if (cleaned === 'lib.ip') return catalog.ipMembers;
+  if (cleaned === 'lib.region') return catalog.regionMembers;
+  if (cleaned === 'lib.crypto') return catalog.cryptoMembers;
+  if (cleaned === 'lib.url') return catalog.urlMembers;
+  if (cleaned === 'lib.cache') return catalog.globalCacheMembers;
   if (cleaned === 'lib.ua') return catalog.uaMembers;
   if (cleaned === 'lib.semver') return catalog.semverMembers;
   if (cleaned === 'lib.label') return catalog.labelMembers;
@@ -460,6 +622,9 @@ function resolveMemberCompletions(chainText, scriptKind, docText, catalog) {
   if (cleaned === 'response') {
     return scriptKind === 'subscribe' ? catalog.fetchResponseMembers : catalog.requestResponseMembers;
   }
+  if (scriptKind !== 'subscribe' && /^response(?:\.[a-zA-Z]+\(\))+$/.test(cleaned)) {
+    return catalog.requestResponseMembers;
+  }
   if (cleaned === 'rawNode') {
     return catalog.internalNodeMembers;
   }
@@ -472,14 +637,20 @@ function resolveMemberCompletions(chainText, scriptKind, docText, catalog) {
   if (/create(?:SingBox|Mihomo)\(\)$/.test(cleaned)) {
     return catalog.platformInstanceMembers;
   }
+  if (/createResolver\(\)$/.test(cleaned)) {
+    return catalog.resolverMembers;
+  }
   if (/createHttpFetcher\(\)(?:\.[a-zA-Z]+\(\))*$/.test(cleaned)) {
     return catalog.httpFetcherMembers;
   }
   if (/createGithubFetcher\(\)(?:\.[a-zA-Z]+\(\))*$/.test(cleaned)) {
     return catalog.githubFetcherMembers;
   }
-  if (/createCache\(\)(?:\.[a-zA-Z]+\(\))*$/.test(cleaned)) {
+  if (/createCache\(\)$/.test(cleaned)) {
     return catalog.cacheMembers;
+  }
+  if (/lib\.cache\.chain\(\)(?:\.[a-zA-Z]+\(\))*$/.test(cleaned)) {
+    return catalog.cacheChainMembers;
   }
 
   // Local variable type inference (including chained calls like `http.get("...").`)
@@ -488,9 +659,11 @@ function resolveMemberCompletions(chainText, scriptKind, docText, catalog) {
   const inferred = inferVarTypes(docText).get(rootVar);
   if (segments.length === 1) {
     if (inferred === 'platform') return catalog.platformInstanceMembers;
+    if (inferred === 'resolver') return catalog.resolverMembers;
     if (inferred === 'http') return catalog.httpFetcherMembers;
     if (inferred === 'github') return catalog.githubFetcherMembers;
     if (inferred === 'cache') return catalog.cacheMembers;
+    if (inferred === 'cacheChain') return catalog.cacheChainMembers;
     if (inferred === 'internalNode') return catalog.internalNodeMembers;
   } else {
     const tail = segments.slice(1);
@@ -500,8 +673,8 @@ function resolveMemberCompletions(chainText, scriptKind, docText, catalog) {
     if (inferred === 'github' && tail.every((s) => /^[a-zA-Z]+\(\)$/.test(s))) {
       return catalog.githubFetcherMembers;
     }
-    if (inferred === 'cache' && tail.every((s) => /^[a-zA-Z]+\(\)$/.test(s))) {
-      return catalog.cacheMembers;
+    if (inferred === 'cacheChain' && tail.every((s) => /^[a-zA-Z]+\(\)$/.test(s))) {
+      return catalog.cacheChainMembers;
     }
   }
 
@@ -526,6 +699,14 @@ function buildHoverIndex(scriptKind, catalog, isZh) {
   addGroup(buildContextGlobals(scriptKind, isZh));
   addGroup(catalog.libMembers, 'lib');
   addGroup(catalog.yamlMembers, 'lib.yaml');
+  addGroup(catalog.jsoncMembers, 'lib.jsonc');
+  addGroup(catalog.ipMembers, 'lib.ip');
+  addGroup(catalog.regionMembers, 'lib.region');
+  addGroup(catalog.cryptoMembers, 'lib.crypto');
+  addGroup(catalog.urlMembers, 'lib.url');
+  addGroup(catalog.globalCacheMembers, 'lib.cache');
+  addGroup(catalog.cacheChainMembers, 'cacheChain');
+  addGroup(catalog.resolverMembers, 'resolver');
   addGroup(catalog.uaMembers, 'lib.ua');
   addGroup(catalog.semverMembers, 'lib.semver');
   addGroup(catalog.labelMembers, 'lib.label');

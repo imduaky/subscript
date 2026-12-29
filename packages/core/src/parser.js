@@ -250,7 +250,7 @@ export function parseMihomoNode(obj) {
 
 /**
  * Parse a Sing-box config, outbound/endpoint array, single object, or raw JSON string
- * into internal canonical nodes (`{ name, type, config, overrides, anonymousOverrides, nodeMeta }`).
+ * into internal canonical nodes (`{ name, type, config, labels, nodeMeta }`).
  * Designed for use by `lib.createSingBox().parse(...)` inside subscription scripts.
  */
 const URI_SCHEME_RE = /^(ss|vmess|vless|trojan|hysteria2|hy2|tuic|socks5?|https?):\/\//i;
@@ -317,7 +317,7 @@ export function parseSingBoxNodes(input) {
 
 /**
  * Parse a Mihomo config, proxies array, single object, or raw YAML string
- * into internal canonical nodes (`{ name, type, config, overrides, anonymousOverrides, nodeMeta }`).
+ * into internal canonical nodes (`{ name, type, config, labels, nodeMeta }`).
  * Designed for use by `lib.createMihomo().parse(...)` inside subscription scripts.
  */
 export function parseMihomoNodes(input) {
@@ -421,7 +421,7 @@ export function detectSubscriptionFormat(rawText) {
 
 /**
  * Detect whether a parsed JSON/YAML object looks like SubScript's internal canonical node format
- * (`{ name, type, config, overrides?, anonymousOverrides?, nodeMeta? }`).
+ * (`{ name, type, config, labels?, nodeMeta? }`).
  */
 export function isInternalNodeObject(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
@@ -437,16 +437,18 @@ export function isInternalNodeObject(obj) {
  */
 export function parseInternalNode(obj) {
   if (!obj || typeof obj !== 'object') return null;
+  const rawOverrides = obj.nodeMeta?.overrides ?? obj.overrides;
+  const rawAnonymousOverrides = obj.nodeMeta?.anonymousOverrides ?? obj.anonymousOverrides;
   return {
     name: obj.name || obj.tag || obj.nodeMeta?.name || '',
     type: obj.type,
     config: obj.config && typeof obj.config === 'object' ? structuredClone(obj.config) : {},
-    labels: obj.nodeMeta?.label || obj.nodeMeta?.labels || obj.labels || {},
+    labels: obj.labels || obj.nodeMeta?.label || obj.nodeMeta?.labels || {},
     notes: obj.nodeMeta?.notes || obj.notes || '',
-    overrides: obj.overrides && typeof obj.overrides === 'object' ? structuredClone(obj.overrides) : {},
+    overrides: rawOverrides && typeof rawOverrides === 'object' ? structuredClone(rawOverrides) : {},
     anonymousOverrides:
-      obj.anonymousOverrides && typeof obj.anonymousOverrides === 'object'
-        ? structuredClone(obj.anonymousOverrides)
+      rawAnonymousOverrides && typeof rawAnonymousOverrides === 'object'
+        ? structuredClone(rawAnonymousOverrides)
         : {},
     scriptBinding: obj.scriptBinding,
   };

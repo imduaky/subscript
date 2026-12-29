@@ -81,15 +81,16 @@ export function normalizeScriptBinding(raw) {
 /**
  * Build a clean, concise internal canonical node object for scripting (`user.proxies()`)
  * and Live Preview (`internal` target). Strips DB/UI noise (`ownerId`, `canEdit`, timestamps,
- * `sortOrder`, `scriptBinding`, duplicate top-level `id`/`labels`), while retaining `overrides`
- * and `anonymousOverrides` so scripts and reviewers can inspect or manipulate external overrides.
+ * `sortOrder`, `scriptBinding`, duplicate top-level `id`), keeps `labels` at the top level,
+ * and nests metadata along with `overrides` and `anonymousOverrides` inside `nodeMeta`.
  */
 export function toInternalNode(n) {
   if (!n || typeof n !== 'object') return n;
-  const labelMap = { ...(n.nodeMeta?.label || n.labels || {}) };
+  const labelMap = { ...(n.labels || n.nodeMeta?.label || n.nodeMeta?.labels || {}) };
+  const overrides = n.nodeMeta?.overrides ?? n.overrides ?? {};
+  const anonymousOverrides = n.nodeMeta?.anonymousOverrides ?? n.anonymousOverrides ?? {};
   const meta = {
     id: n.id || n.nodeMeta?.id || undefined,
-    label: labelMap,
     isPrivate: Boolean(n.isPrivate ?? n.nodeMeta?.isPrivate),
   };
   if (n.notes || n.nodeMeta?.notes) {
@@ -101,12 +102,13 @@ export function toInternalNode(n) {
   if (n.subscriptionName || n.nodeMeta?.subscriptionName) {
     meta.subscriptionName = n.subscriptionName || n.nodeMeta?.subscriptionName;
   }
+  meta.overrides = structuredClone(overrides);
+  meta.anonymousOverrides = structuredClone(anonymousOverrides);
   return {
     name: n.name || '',
     type: n.type || '',
     config: structuredClone(n.config || {}),
-    overrides: structuredClone(n.overrides || {}),
-    anonymousOverrides: structuredClone(n.anonymousOverrides || {}),
+    labels: labelMap,
     nodeMeta: meta,
   };
 }

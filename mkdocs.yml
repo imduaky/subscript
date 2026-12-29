@@ -1,0 +1,95 @@
+site_name: SubScript 脚本 API 参考
+site_url: https://docs.sub.duaky.com
+site_description: SubScript 终端用户脚本开发与沙箱标准库 API 参考文档
+repo_url: https://github.com/imduaky/subscript
+repo_name: imduaky/subscript
+docs_dir: docs/reference
+site_dir: site
+
+theme:
+  name: material
+  language: zh
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: light blue
+      accent: cyan
+      toggle:
+        icon: material/brightness-7
+        name: 切换到深色模式
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: blue grey
+      accent: light blue
+      toggle:
+        icon: material/brightness-4
+        name: 切换到浅色模式
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+
+plugins:
+  - search:
+      lang:
+        - zh
+        - en
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.inlinehilite
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.tabbed:
+      alternate_style: true
+
+nav:
+  - 概览: index.md
+  - 标准库 (lib):
+      - 概览与基础工具: lib/index.md
+      - DNS 解析 (createResolver): lib/resolver.md
+      - IP 与 GeoIP (lib.ip): lib/ip.md
+      - 国家与地区 (lib.region): lib/region.md
+      - YAML (lib.yaml): lib/yaml.md
+      - JSONC (lib.jsonc): lib/jsonc.md
+      - 加密与编码 (lib.crypto): lib/crypto.md
+      - URL 工具 (lib.url): lib/url.md
+      - User-Agent (lib.ua): lib/ua.md
+      - Sing-box 转换器 (createSingBox): lib/sing-box.md
+      - Mihomo 转换器 (createMihomo): lib/mihomo.md
+      - 远程拉取 (Fetchers): lib/fetchers.md
+      - 缓存 (cache & createCache): lib/cache.md
+  - 共享对象:
+      - 内部节点 (InternalNode): objects/internal-node.md
+      - 请求对象 (request): objects/request.md
+      - 响应对象 (response): objects/response.md
+      - 运行时上下文 (user / secret / logger): objects/runtime-context.md
+  - 脚本类型:
+      - 请求脚本 (request):
+          - 规范与管线: scripts/request/index.md
+          - 实战示例: scripts/request/examples.md
+      - 订阅源脚本 (subscribe):
+          - 规范与缓存: scripts/subscribe/index.md
+          - 实战示例: scripts/subscribe/examples.md
+      - 节点组筛选脚本 (node_group):
+          - 规范与示例: scripts/node-group/index.md
+      - 单节点脚本 (node):
+          - 规范与示例: scripts/node/index.md
+      - 平台覆写脚本 (override):
+          - 规范与示例: scripts/override/index.md

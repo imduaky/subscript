@@ -13,7 +13,13 @@ import { validateLabels } from '@subscript/core';
 import { PIPELINE_KINDS } from '../db/database.js';
 import { inspectScriptConfigure, executeScriptPipeline } from '../sandbox/runner.js';
 import { resolveScriptSource } from '../sandbox/remoteScript.js';
-import { canModifyOwnedRow, isOwnerUser, resolveOwnerId, resolveOptionalLabels } from './helpers.js';
+import {
+  canModifyOwnedRow,
+  isOwnerUser,
+  resolveOwnerId,
+  resolveOptionalLabels,
+  serializeFastifyRequest,
+} from './helpers.js';
 
 async function inspectPipelineScriptsSchema(scripts, db, config) {
   const result = [];
@@ -91,7 +97,7 @@ function validatePipelineSteps(db, user, kind, steps) {
   return { valid: true, steps: normalized };
 }
 
-export function registerPipelineRoutes(app, { db, auth, config }) {
+export function registerPipelineRoutes(app, { db, auth, config, geoip = null }) {
   app.get('/api/pipelines', { preHandler: auth.requireAuth }, async (request) => {
     const kindFilter = request.query?.kind;
     let pipelines = db.listAccessiblePipelines(request.user);
@@ -259,15 +265,18 @@ export function registerPipelineRoutes(app, { db, auth, config }) {
         scripts,
         user: request.user,
         db,
-        request: {
+        request: serializeFastifyRequest(request, {
           query,
           headers: { 'user-agent': request.headers['user-agent'] || '', ...headers },
-        },
+        }),
         savedConfigValues: configValues,
         options: {
+          pipelineId: found.id,
           memoryLimitMb: config.sandboxMemoryLimitMb,
           timeoutMs: config.sandboxTimeoutMs,
           securityAudit: Boolean(securityAudit),
+          allowUserPrivateDns: Boolean(config.allowUserPrivateDns),
+          geoip,
         },
       });
     } catch (err) {

@@ -1,0 +1,7 @@
+# MkDocs + Material documentation dependencies
+# Install: pip install -r docs/requirements-docs.txt
+# Preview: mkdocs serve
+# Build:   mkdocs build
+mkdocs>=1.6.0,<2.0.0
+mkdocs-material>=9.5.0,<10.0.0
+pymdown-extensions>=10.7
