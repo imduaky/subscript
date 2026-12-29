@@ -6,7 +6,6 @@ import {
   CircularProgress,
   DialogActions,
   DialogContent,
-  Divider,
   FormControl,
   InputLabel,
   MenuItem,
@@ -592,7 +591,15 @@ export default function CodeWorkspaceDialog({
       </Stack>
 
       {(mode === 'content' || (mode === 'script' && kind === 'subscribe')) && (
-        <Box sx={{ p: 1, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
+        <Box
+          sx={{
+            p: 1.25,
+            border: '1px solid',
+            borderColor: 'divider',
+            borderRadius: '16px',
+            bgcolor: 'var(--sub-surface-low)',
+          }}
+        >
           <UserAgentBuilder
             value={simUa}
             onChange={setSimUa}
@@ -623,10 +630,11 @@ export default function CodeWorkspaceDialog({
       {previewLogs.length > 0 && (
         <Box
           sx={{
-            p: 1,
+            p: 1.25,
             border: '1px solid',
             borderColor: 'divider',
-            borderRadius: 1,
+            borderRadius: '16px',
+            bgcolor: 'var(--sub-surface-container)',
             maxHeight: 100,
             overflowY: 'auto',
             fontFamily: 'monospace',
@@ -680,15 +688,33 @@ export default function CodeWorkspaceDialog({
       />
 
       {isMobile && hasPreviewPane && (
-        <Tabs
-          value={mobileTab}
-          onChange={(_, v) => setMobileTab(v)}
-          variant="fullWidth"
-          sx={{ borderBottom: '1px solid', borderColor: 'divider', minHeight: 40 }}
-        >
-          <Tab label={t('scripts.codeTab')} sx={{ minHeight: 40, py: 0.75 }} />
-          <Tab label={t('nodes.livePreviewTitle')} sx={{ minHeight: 40, py: 0.75 }} />
-        </Tabs>
+        <Box sx={{ px: 2, pb: 0.75 }}>
+          <Tabs
+            value={mobileTab}
+            onChange={(_, v) => setMobileTab(v)}
+            variant="fullWidth"
+            sx={{
+              minHeight: 38,
+              p: 0.45,
+              borderRadius: '9999px',
+              bgcolor: 'var(--sub-surface-high)',
+              '& .MuiTabs-indicator': { display: 'none' },
+              '& .MuiTab-root': {
+                minHeight: 32,
+                py: 0.5,
+                borderRadius: '9999px',
+                '&.Mui-selected': {
+                  bgcolor: 'var(--sub-card-bg)',
+                  color: 'primary.main',
+                  fontWeight: 600,
+                },
+              },
+            }}
+          >
+            <Tab label={t('scripts.codeTab')} />
+            <Tab label={t('nodes.livePreviewTitle')} />
+          </Tabs>
+        </Box>
       )}
 
       <DialogContent
@@ -707,11 +733,10 @@ export default function CodeWorkspaceDialog({
         ) : isMobile ? (
           mobileTab === 0 ? renderEditorPane() : renderPreviewPane()
         ) : (
-          <Box sx={{ display: 'flex', flex: 1, minHeight: 0, gap: 2 }}>
+          <Box sx={{ display: 'flex', flex: 1, minHeight: 0, gap: 2.5 }}>
             <Box sx={{ flex: '1 1 54%', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
               {renderEditorPane()}
             </Box>
-            <Divider orientation="vertical" flexItem />
             <Box sx={{ flex: '1 1 46%', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
               {renderPreviewPane()}
             </Box>

@@ -13,6 +13,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import { useTheme } from '@mui/material/styles';
 import StorageIcon from '@mui/icons-material/Storage';
 import CloudQueueIcon from '@mui/icons-material/CloudQueue';
 import { useTranslation } from 'react-i18next';
@@ -23,6 +24,7 @@ import DialogHeader from '../components/DialogHeader.jsx';
 
 export default function ConnectPage() {
   const { t } = useTranslation();
+  const theme = useTheme();
   const {
     mode,
     backendUrl,
@@ -120,8 +122,22 @@ export default function ConnectPage() {
         p: 2,
       }}
     >
-      <Card elevation={2} className="subscript-fade-in" sx={{ maxWidth: 460, width: '100%' }}>
-        <CardContent sx={{ p: 3 }}>
+      <Card
+        elevation={0}
+        className="subscript-fade-in"
+        sx={{
+          maxWidth: 460,
+          width: '100%',
+          borderRadius: '28px',
+          bgcolor:
+            theme.palette.mode === 'dark' ? theme.md3.surfaceContainer : theme.md3.surfaceLowest,
+          boxShadow:
+            theme.palette.mode === 'dark'
+              ? '0 12px 32px rgba(0, 0, 0, 0.36)'
+              : '0 10px 30px rgba(15, 23, 42, 0.08)',
+        }}
+      >
+        <CardContent sx={{ p: 3.25 }}>
           <Typography variant="h5" color="primary" gutterBottom>
             {t('app.title')}
           </Typography>
@@ -192,7 +208,27 @@ export default function ConnectPage() {
                   setError('');
                 }}
                 variant="fullWidth"
-                sx={{ mb: 2 }}
+                sx={{
+                  mb: 2.25,
+                  minHeight: 40,
+                  p: 0.5,
+                  borderRadius: '9999px',
+                  bgcolor: theme.md3.surfaceContainer,
+                  '& .MuiTabs-indicator': { display: 'none' },
+                  '& .MuiTab-root': {
+                    minHeight: 34,
+                    py: 0.5,
+                    borderRadius: '9999px',
+                    '&.Mui-selected': {
+                      bgcolor:
+                        theme.palette.mode === 'dark'
+                          ? theme.md3.surfaceHighest
+                          : theme.md3.surfaceLowest,
+                      color: 'primary.main',
+                      fontWeight: 600,
+                    },
+                  },
+                }}
               >
                 <Tab
                   icon={<CloudQueueIcon fontSize="small" />}

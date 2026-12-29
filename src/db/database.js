@@ -178,6 +178,7 @@ export function createDatabase(dbPath, encryption, options = {}) {
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL UNIQUE,
       description TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT '',
       labels_json TEXT NOT NULL DEFAULT '{}',
       node_label_selector TEXT NOT NULL DEFAULT '',
       is_owner_group INTEGER NOT NULL DEFAULT 0,
@@ -256,6 +257,7 @@ export function createDatabase(dbPath, encryption, options = {}) {
   ensureColumn(db, 'scripts', 'script_type', `TEXT NOT NULL DEFAULT 'request'`);
   ensureColumn(db, 'node_groups', 'script_binding_json', `TEXT NOT NULL DEFAULT '{}'`);
   ensureColumn(db, 'node_groups', 'subscription_ids_json', `TEXT NOT NULL DEFAULT '[]'`);
+  ensureColumn(db, 'user_groups', 'color', `TEXT NOT NULL DEFAULT ''`);
 
   // Upgrade scripts CHECK constraint if an existing dev SQLite file predates 'subscribe' script type
   const scriptsSql = db

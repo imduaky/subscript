@@ -5,32 +5,34 @@ description: UI/UX design system, four-region full-viewport layout, decoupled No
 
 # SubScript UI/UX Design Specification
 
-## 1. Four-Region Full-Viewport Layout
+## 1. Borderless MD3 Four-Region Tonal Shell & Floating Bubble Canvas
 
-Pages fill 100% of the viewport width and height with no artificial centered `maxWidth` gutter:
+Pages fill 100% of the viewport on a unified MD3 `surfaceContainer` canvas with zero harsh grid dividing lines:
 
 ```txt
 +----------------------+------------------------------------------------------+
-| Header (Brand)       | Page Toolbar (Unified Search, Create, Preview...)    |
-+----------------------+------------------------------------------------------+
-| Grouped Sidebar      |                                                      |
-|  - Node Management   |                                                      |
-|  - Subscriptions     | Main Content (Edge-to-edge full width/height)        |
-|  - User Management   | (Resizable weighted tables, pipelines, debug view)   |
-|  - System            |                                                      |
-+----------------------+                                                      |
-| Bottom Quick Bar     |                                                      |
-| (Lang/Theme/Server)  |                                                      |
+| Header (Brand)         Page Toolbar (Pill Search, View Switcher, Actions)   |
+|                        +--------------------------------------------------+ |
+| Grouped Sidebar        |                                                  | |
+|  - Node Management     |  Right-Centered MD3 Floating Bubble Workspace    | |
+|  - Subscriptions       |  - Multi-column Bubble Grid (2-4+ on wide screen)| |
+|  - User Management     |  - Or Floating Island Resizable Table            | |
+|  - System              |  - Multi-Bubble Bento Grid (Settings / Debug)    | |
+|                        |                                                  | |
+| [Floating Quick Bar]   +--------------------------------------------------+ |
 +----------------------+------------------------------------------------------+
 ```
 
-- **Sidebar Labels (`zh-CN`)**: Keep navigation labels clean and concise in Chinese while keeping `Pipeline` untranslated: `单节点`, `节点组`, `订阅源`, `节点覆写`, `脚本`, `Pipeline`, `订阅链接`, `密钥`, `用户`, `用户组`, `设置`.
-- **Bottom Quick Bar**: Pinned at the bottom-left for instant switching of Language (`zh-CN` / `en-US`), Theme (`System` / `Light` / `Dark`), Active Backend (multi-backend switcher + Local Mode), and Self-Service Password Change.
+- **Zero Harsh Dividing Lines & Integrated Translucent Scrollbars**: Avoid straight 1px structural borders between shell regions, dialog headers/footers, or Bento sections; separate hierarchy with MD3 tonal surfaces and generous rounded corners. Global custom slim pill scrollbars (`--sub-scrollbar-thumb`, transparent track, `color-scheme` synced to `:root`) blend seamlessly into rounded surfaces without white OS scrollbar bars.
+- **Dual Resource View (`bubble` / `table`)**: `ResizableTable` supports both a centered responsive multi-column **Bubble Grid** (`bubble`, default — displays 2–4+ bubbles side-by-side on wide screens) and a rounded **Floating Island Table** (`table`), switchable from `TableToolbar` and persisted in LocalStorage.
+
+- **Sidebar Labels (`zh-CN`)**: Keep navigation labels clean and concise in Chinese while keeping English terms consistent in singular/plural with `en-US`: `单节点`, `节点组`, `订阅源`, `节点覆写`, `脚本`, `Pipelines`, `订阅链接`, `密钥`, `用户`, `用户组`, `Me`, `设置`.
+- **Bottom Quick Bar**: Pinned at the bottom-left inside a floating rounded bubble for instant switching of Language (`zh-CN` / `en-US`), Theme (`System` / `Light` / `Dark` + 10 MD3 color presets), Active Backend (multi-backend switcher + Local Mode), Refresh Cache (backend Owner, reloads page with deferred toast notification), and Self-Service Password Change.
 
 ## 2. Theme, Radius, Required Fields & Copy / i18n Hygiene
 
-- **Theme Modes**: Default to **`system`** (`prefers-color-scheme`), with plain labels ("System"/"Light"/"Dark", "跟随系统"/"亮色"/"暗色").
-- **Material Standard Radius & Input Hygiene**: `theme.shape.borderRadius = 4`; clamped input font sizes (`max(13px, 0.85rem)`, line-height `1.45`).
+- **Theme Modes & MD3 Color Presets**: Default to **`system`** (`prefers-color-scheme`) with plain labels ("System"/"Light"/"Dark", "跟随系统"/"亮色"/"暗色") and **`sky`** as the default cool-toned MD3 color theme, plus switchable Android Material You style presets (`sky`, `indigo`, `sage`, `teal`, `lavender`, `coral`) synced to `:root` `--sub-*` CSS variables and persisted in LocalStorage.
+- **Material Design 3 (MD3) Shape Scale & Input Hygiene**: Adopt MD3 bubble shapes and borderless tonal surfaces across the shell and internal components: `theme.shape.borderRadius = 14`; full pills (`9999px`) for buttons, icon buttons, chips, MD3 thick-track switches, toolbar/picker search bars, pill segmented tabs, and sidebar navigation active indicators; `14px` for inputs/selects; `16px-24px` for cards, menus, code editors, floating side panels, and resource bubble cards; `26px-28px` for floating island tables, Bento section bubbles, desktop dialogs, and mobile modal drawer (`0` for fullscreen mobile dialogs). Clamped input font sizes (`max(13px, 0.85rem)`, line-height `1.45`).
 - **Consistent Required Indicators**: Every required `TextField` and `FormControl` (`Select`) MUST pass `required` so `*` displays consistently across all pages.
 - **No Verbose Example Placeholders**: Keep input labels and placeholders crisp and direct — avoid clutter like `"例如 location"` or `"(e.g. >=1.11.0)"`.
 - **No Unnecessary Origins, Standards, or Internal Tech Leaks**:

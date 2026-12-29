@@ -32,12 +32,17 @@ function parseExpiration({ lifetime, expiresAt }) {
 function formatUserRow(db, row) {
   const userGroups = db.raw
     .prepare(
-      `SELECT ug.id, ug.name, ug.is_owner_group FROM user_groups ug
+      `SELECT ug.id, ug.name, ug.color, ug.is_owner_group FROM user_groups ug
        INNER JOIN user_group_members m ON m.user_group_id = ug.id
        WHERE m.user_id = ?`,
     )
     .all(row.id)
-    .map((ug) => ({ id: ug.id, name: ug.name, isOwnerGroup: Boolean(ug.is_owner_group) }));
+    .map((ug) => ({
+      id: ug.id,
+      name: ug.name,
+      color: ug.color || '',
+      isOwnerGroup: Boolean(ug.is_owner_group),
+    }));
 
   const isOwner = userGroups.some((ug) => ug.isOwnerGroup);
 

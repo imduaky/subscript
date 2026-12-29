@@ -28,8 +28,8 @@
 .subscript-dnd-item.is-dragging {
   opacity: 0.55;
   transform: scale(1.015);
-  box-shadow: 0 6px 20px rgba(2, 136, 209, 0.22);
-  background-color: rgba(2, 136, 209, 0.08);
+  box-shadow: 0 6px 20px rgba(var(--sub-primary-rgb, 2, 119, 189), 0.22);
+  background-color: rgba(var(--sub-primary-rgb, 2, 119, 189), 0.08);
   z-index: 4;
 }
 
@@ -40,9 +40,9 @@
   left: 8px;
   right: 8px;
   height: 3px;
-  border-radius: 2px;
-  background-color: #0288d1;
-  box-shadow: 0 0 8px rgba(2, 136, 209, 0.55);
+  border-radius: 9999px;
+  background-color: var(--sub-primary, #0277bd);
+  box-shadow: 0 0 8px rgba(var(--sub-primary-rgb, 2, 119, 189), 0.55);
   pointer-events: none;
   z-index: 6;
   animation: subscriptInsertLinePop 160ms cubic-bezier(0.2, 0, 0, 1);
@@ -81,7 +81,7 @@
 
 @keyframes subscriptDropConfirm {
   0% {
-    background-color: rgba(2, 136, 209, 0.26);
+    background-color: rgba(var(--sub-primary-rgb, 2, 119, 189), 0.24);
     transform: scale(1.01);
   }
   100% {

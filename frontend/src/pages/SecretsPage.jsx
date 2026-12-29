@@ -185,7 +185,7 @@ export default function SecretsPage() {
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <Box sx={{ px: 2, py: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
+      <Box sx={{ px: 0.75, pb: 0.75 }}>
         <PlainHint>{t('secrets.subtitle')}</PlainHint>
       </Box>
       <Box sx={{ flex: 1, minHeight: 0 }}>

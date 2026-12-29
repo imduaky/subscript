@@ -164,8 +164,8 @@ export function renderNodeSidePanel(
           <CodeEditor
             value={livePreview?.text || ''}
             language={livePreview?.lang || 'json'}
-            minHeight="220px"
-            maxHeight="46vh"
+            minHeight="200px"
+            maxHeight="52vh"
             readOnly
           />
           <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -659,7 +659,14 @@ export function renderNodeSidePanel(
                   justifyContent="space-between"
                   alignItems="center"
                   spacing={1}
-                  sx={{ px: 1.25, py: 0.9, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}
+                  sx={{
+                    px: 1.5,
+                    py: 1,
+                    border: '1px solid',
+                    borderColor: 'divider',
+                    borderRadius: '16px',
+                    bgcolor: 'var(--sub-surface-low)',
+                  }}
                 >
                   <Stack direction="row" spacing={1} alignItems="center">
                     <Typography variant="caption" fontWeight={600}>

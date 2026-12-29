@@ -1,18 +1,20 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { Box, Checkbox, Typography } from '@mui/material';
+import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
+import { Box, Checkbox, Chip, Stack, Typography } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
+import CheckIcon from '@mui/icons-material/Check';
+import { useTranslation } from 'react-i18next';
+import { useApp } from '../context/AppContext.jsx';
 import '../styles/table.css';
 
 /**
- * Full-width edge-to-edge table with:
- * - Weighted responsive column width allocation
- * - Always-visible column resize handle (stays highlighted while dragging, pointer/touch friendly)
- * - Clickable column header sorting
- * - Universal single/multi-selection via checkbox + right-click row toggle
- * - Left-click row immediate edit
- * - Optional long-press (~250ms) drag-and-drop row reordering
+ * Dual-mode MD3 resource viewer shared across all resource pages:
+ * - `bubble` mode (default): centered responsive multi-column MD3 floating bubble cards (2-4+ side-by-side on wide screens)
+ * - `table` mode: sleek rounded floating-island resizable weighted table
+ *
+ * Both modes support sorting, checkbox + right-click multi-selection, left-click edit,
+ * and optional long-press (~220ms) drag-and-drop reordering.
  */
 export default function ResizableTable({
   columns = [],
@@ -26,8 +28,10 @@ export default function ResizableTable({
   onReorder,
 }) {
   const theme = useTheme();
+  const { t } = useTranslation();
+  const { viewMode } = useApp();
   const containerRef = useRef(null);
-  const [containerWidth, setContainerWidth] = useState(960);
+  const [containerWidth, setContainerWidth] = useState(0);
   const [manualWidths, setManualWidths] = useState({});
   const [resizingColId, setResizingColId] = useState(null);
   const [sortState, setSortState] = useState({ colId: null, dir: 'asc' });
@@ -38,23 +42,25 @@ export default function ResizableTable({
   const [dragOverInfo, setDragOverInfo] = useState({ id: null, position: 'before' });
   const [lastDroppedId, setLastDroppedId] = useState(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = containerRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.contentRect.width > 0) {
-          setContainerWidth(entry.contentRect.width);
-        }
-      }
-    });
+    if (!el) return undefined;
+    const syncWidth = () => {
+      if (el.clientWidth > 0) setContainerWidth(el.clientWidth);
+    };
+    syncWidth();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(syncWidth);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [viewMode]);
 
   const computedWidths = useMemo(() => {
+    if (containerWidth <= 0) {
+      return Object.fromEntries(columns.map((c) => [c.id, undefined]));
+    }
     const checkboxW = selectable ? 44 : 0;
-    const available = Math.max(320, containerWidth - checkboxW);
+    const available = Math.max(240, containerWidth - checkboxW);
 
     const base = columns.map((col) => {
       const weight = Number(col.weight ?? 1);
@@ -89,7 +95,21 @@ export default function ResizableTable({
       }
     }
 
-    return Object.fromEntries(base.map((c) => [c.id, Math.round(c.width)]));
+    // Floor rounded pixels and clamp rounding drift so summed widths never trigger a phantom horizontal scrollbar
+    const rounded = base.map((c) => ({ ...c, px: Math.floor(c.width) }));
+    const hasManual = Object.keys(manualWidths).length > 0;
+    const sumPx = rounded.reduce((acc, c) => acc + c.px, 0);
+    if (!hasManual && sumPx > available && rounded.length > 0) {
+      let excess = sumPx - available;
+      for (let i = rounded.length - 1; i >= 0 && excess > 0; i -= 1) {
+        const canTrim = Math.max(0, rounded[i].px - rounded[i].minW);
+        const trim = Math.min(canTrim, excess);
+        rounded[i].px -= trim;
+        excess -= trim;
+      }
+    }
+
+    return Object.fromEntries(rounded.map((c) => [c.id, c.px]));
   }, [columns, containerWidth, manualWidths, selectable]);
 
   const startResize = (e, colId) => {
@@ -165,7 +185,7 @@ export default function ResizableTable({
 
   const handleRowPointerDown = (e, row) => {
     if (!draggableRows || e.button !== 0) return;
-    if (e.target.closest('button, input, a, .MuiCheckbox-root')) return;
+    if (e.target.closest('button, input, a, .MuiCheckbox-root, .MuiSwitch-root')) return;
 
     suppressClickRef.current = false;
     longPressTimerRef.current = setTimeout(() => {
@@ -210,151 +230,396 @@ export default function ResizableTable({
     return () => window.removeEventListener('pointerup', handlePointerUp);
   }, [draggingId, dragOverInfo, rows, onReorder]);
 
-  const headerBg = theme.palette.mode === 'dark' ? '#1a1e23' : '#f1f5f9';
-  const selectedBg =
-    theme.palette.mode === 'dark' ? 'rgba(79, 195, 247, 0.14)' : 'rgba(2, 136, 209, 0.08)';
+  // Partition columns cleanly for MD3 Bubble Card rendering
+  const { primaryCol, actionsCol, labelsCol, detailCols, sortableCols } = useMemo(() => {
+    const actions = columns.find((c) => c.id === 'actions') || null;
+    const nonActions = columns.filter((c) => c.id !== 'actions');
+    const primary = nonActions[0] || null;
+    const labels = nonActions.find((c) => c.id === 'labels') || null;
+    const details = nonActions.filter((c) => c !== primary && c !== labels);
+    const sortables = columns.filter((c) => c.sortable && c.label);
+    return {
+      primaryCol: primary,
+      actionsCol: actions,
+      labelsCol: labels,
+      detailCols: details,
+      sortableCols: sortables,
+    };
+  }, [columns]);
+
+  // === Bubble Grid Mode (default MD3 multi-column responsive bubbles) ===
+  if (viewMode === 'bubble') {
+    return (
+      <Box className="subscript-bubble-scroll">
+        <Box className="subscript-bubble-inner">
+          {sortedRows.length > 0 && (selectable || sortableCols.length > 0) && (
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              flexWrap="wrap"
+              useFlexGap
+              sx={{ px: 0.5 }}
+            >
+              {selectable && (
+                <Chip
+                  size="small"
+                  clickable
+                  variant={allSelected || someSelected ? 'filled' : 'outlined'}
+                  color={allSelected || someSelected ? 'primary' : 'default'}
+                  onClick={toggleSelectAll}
+                  icon={allSelected ? <CheckIcon sx={{ fontSize: 15 }} /> : undefined}
+                  label={
+                    selectedIds.length > 0
+                      ? `${t('common.selectAll')} (${selectedIds.length}/${rows.length})`
+                      : `${t('common.selectAll')} (${rows.length})`
+                  }
+                  sx={{
+                    height: 30,
+                    bgcolor: allSelected || someSelected ? undefined : 'var(--sub-card-bg)',
+                    borderColor: 'transparent',
+                  }}
+                />
+              )}
+              {sortableCols.map((col) => {
+                const active = sortState.colId === col.id;
+                return (
+                  <Chip
+                    key={col.id}
+                    size="small"
+                    clickable
+                    color={active ? 'primary' : 'default'}
+                    variant={active ? 'filled' : 'outlined'}
+                    label={col.label}
+                    icon={
+                      active ? (
+                        sortState.dir === 'asc' ? (
+                          <ArrowUpwardIcon sx={{ fontSize: 14 }} />
+                        ) : (
+                          <ArrowDownwardIcon sx={{ fontSize: 14 }} />
+                        )
+                      ) : undefined
+                    }
+                    onClick={() => handleSortClick(col)}
+                    sx={{
+                      height: 30,
+                      bgcolor: active ? undefined : 'var(--sub-card-bg)',
+                      borderColor: 'transparent',
+                    }}
+                  />
+                );
+              })}
+            </Stack>
+          )}
+
+          {sortedRows.length === 0 ? (
+            <Box className="subscript-bubble-empty">
+              <Typography variant="body2" color="text.secondary">
+                {emptyText}
+              </Typography>
+            </Box>
+          ) : (
+            <Box className="subscript-bubble-grid">
+              {sortedRows.map((row) => {
+                const isSelected = selectedSet.has(row.id);
+                const isDragging = draggingId === row.id;
+                const isDropBefore =
+                  draggingId &&
+                  dragOverInfo.id === row.id &&
+                  draggingId !== row.id &&
+                  dragOverInfo.position === 'before';
+                const isDropAfter =
+                  draggingId &&
+                  dragOverInfo.id === row.id &&
+                  draggingId !== row.id &&
+                  dragOverInfo.position === 'after';
+                const isFlashing = lastDroppedId === row.id;
+
+                return (
+                  <Box
+                    key={row.id}
+                    className={[
+                      'subscript-bubble-card',
+                      onRowClick ? 'is-clickable' : '',
+                      isSelected ? 'is-selected' : '',
+                      isDragging ? 'is-dragging' : '',
+                      isDropBefore ? 'is-drop-before' : '',
+                      isDropAfter ? 'is-drop-after' : '',
+                      isFlashing ? 'is-drop-flash' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    onMouseMove={(e) => {
+                      if (!draggingId || draggingId === row.id) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const pos = e.clientX - rect.left > rect.width / 2 ? 'after' : 'before';
+                      if (dragOverInfo.id !== row.id || dragOverInfo.position !== pos) {
+                        setDragOverInfo({ id: row.id, position: pos });
+                      }
+                    }}
+                    onMouseLeave={cancelLongPress}
+                    onPointerDown={(e) => handleRowPointerDown(e, row)}
+                    onPointerUp={cancelLongPress}
+                    onContextMenu={(e) => {
+                      if (!selectable) return;
+                      e.preventDefault();
+                      toggleRowSelection(row.id);
+                    }}
+                    onClick={(e) => {
+                      if (suppressClickRef.current) return;
+                      if (
+                        e.target.closest(
+                          'button, input, a, .MuiCheckbox-root, .MuiChip-clickable, .MuiSwitch-root',
+                        )
+                      ) {
+                        return;
+                      }
+                      if (selectable && (e.ctrlKey || e.metaKey)) {
+                        e.preventDefault();
+                        toggleRowSelection(row.id);
+                        return;
+                      }
+                      if (onRowClick) onRowClick(row);
+                    }}
+                  >
+                    {/* Bubble Header: Title + Quick Actions (selection highlighted via card border & tint) */}
+                    <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+                      <Box sx={{ flex: 1, minWidth: 0, fontWeight: 600, fontSize: '0.94rem' }}>
+                        {primaryCol
+                          ? primaryCol.render
+                            ? primaryCol.render(row)
+                            : row[primaryCol.id]
+                          : row.name || row.id}
+                      </Box>
+                      {actionsCol && (
+                        <Box sx={{ flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+                          {actionsCol.render ? actionsCol.render(row) : row[actionsCol.id]}
+                        </Box>
+                      )}
+                    </Stack>
+
+                    {/* Bubble Body: Tonal Metadata Pills */}
+                    {detailCols.length > 0 && (
+                      <Stack spacing={0.85} sx={{ minWidth: 0 }}>
+                        {detailCols.map((col) => {
+                          const content = col.render ? col.render(row) : row[col.id];
+                          if (content === null || content === undefined || content === '') {
+                            return null;
+                          }
+                          return (
+                            <Stack
+                              key={col.id}
+                              direction="row"
+                              spacing={1}
+                              alignItems="center"
+                              justifyContent="space-between"
+                              sx={{
+                                px: 1.25,
+                                py: 0.65,
+                                borderRadius: '14px',
+                                bgcolor: theme.md3.surfaceLow,
+                                minWidth: 0,
+                              }}
+                            >
+                              {col.label && (
+                                <Typography
+                                  variant="caption"
+                                  color="text.secondary"
+                                  noWrap
+                                  sx={{ flexShrink: 0, fontWeight: 500 }}
+                                >
+                                  {col.label}
+                                </Typography>
+                              )}
+                              <Box
+                                sx={{
+                                  minWidth: 0,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'flex-end',
+                                }}
+                              >
+                                {content}
+                              </Box>
+                            </Stack>
+                          );
+                        })}
+                      </Stack>
+                    )}
+
+                    {/* Bubble Footer: Labels */}
+                    {labelsCol && row.labels && Object.keys(row.labels).length > 0 && (
+                      <Box sx={{ pt: 0.25, minWidth: 0 }}>
+                        {labelsCol.render ? labelsCol.render(row) : null}
+                      </Box>
+                    )}
+                  </Box>
+                );
+              })}
+            </Box>
+          )}
+        </Box>
+      </Box>
+    );
+  }
+
+  // === Floating Island Table Mode ===
+  const headerBg =
+    theme.palette.mode === 'dark' ? theme.md3.surfaceContainer : theme.md3.surfaceLow;
+  const selectedBg = `rgba(${theme.md3.primaryRgb}, ${theme.palette.mode === 'dark' ? 0.16 : 0.09})`;
   const hoverBg =
-    theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.04)' : 'rgba(15, 23, 42, 0.03)';
+    theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.045)' : 'rgba(15, 23, 42, 0.032)';
 
   return (
-    <Box
-      ref={containerRef}
-      className="subscript-table-container"
-      sx={{ bgcolor: 'background.paper' }}
-    >
-      <table className="subscript-table">
-        <thead>
-          <tr>
-            {selectable && (
-              <th style={{ width: 44, backgroundColor: headerBg, padding: '4px 8px' }}>
-                <Checkbox
-                  size="small"
-                  checked={allSelected}
-                  indeterminate={someSelected}
-                  onChange={toggleSelectAll}
-                />
-              </th>
-            )}
-            {columns.map((col, idx) => (
-              <th
-                key={col.id}
-                style={{
-                  width: computedWidths[col.id],
-                  backgroundColor: headerBg,
-                  cursor: col.sortable ? 'pointer' : 'default',
-                  position: 'sticky',
-                }}
-                onClick={() => handleSortClick(col)}
-              >
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, pr: 1.25 }}>
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{col.label}</span>
-                  {sortState.colId === col.id &&
-                    (sortState.dir === 'asc' ? (
-                      <ArrowUpwardIcon sx={{ fontSize: 13 }} />
-                    ) : (
-                      <ArrowDownwardIcon sx={{ fontSize: 13 }} />
-                    ))}
-                </Box>
-                {idx < columns.length - 1 && (
-                  <div
-                    className={`subscript-col-resizer ${resizingColId === col.id ? 'is-resizing' : ''}`}
-                    onPointerDown={(e) => startResize(e, col.id)}
-                    onClick={(e) => e.stopPropagation()}
-                  />
-                )}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {sortedRows.length === 0 ? (
+    <Box className="subscript-table-island">
+      <Box
+        ref={containerRef}
+        className="subscript-table-container"
+        sx={sortedRows.length === 0 ? { overflowX: 'hidden' } : undefined}
+      >
+        <table className="subscript-table">
+          <thead>
             <tr>
-              <td
-                colSpan={columns.length + (selectable ? 1 : 0)}
-                style={{ textAlign: 'center', padding: '40px 12px', opacity: 0.6 }}
-              >
-                <Typography variant="body2">{emptyText}</Typography>
-              </td>
-            </tr>
-          ) : (
-            sortedRows.map((row) => {
-              const isSelected = selectedSet.has(row.id);
-              const isDragging = draggingId === row.id;
-              const isDropBefore =
-                draggingId &&
-                dragOverInfo.id === row.id &&
-                draggingId !== row.id &&
-                dragOverInfo.position === 'before';
-              const isDropAfter =
-                draggingId &&
-                dragOverInfo.id === row.id &&
-                draggingId !== row.id &&
-                dragOverInfo.position === 'after';
-              const isFlashing = lastDroppedId === row.id;
-
-              return (
-                <tr
-                  key={row.id}
-                  className={[
-                    onRowClick ? 'is-clickable' : '',
-                    isDragging ? 'is-dragging' : '',
-                    isDropBefore ? 'is-drop-before' : '',
-                    isDropAfter ? 'is-drop-after' : '',
-                    isFlashing ? 'is-drop-flash' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  style={{ backgroundColor: isSelected ? selectedBg : undefined }}
-                  onMouseMove={(e) => {
-                    if (!draggingId || draggingId === row.id) return;
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const pos = e.clientY - rect.top > rect.height / 2 ? 'after' : 'before';
-                    if (dragOverInfo.id !== row.id || dragOverInfo.position !== pos) {
-                      setDragOverInfo({ id: row.id, position: pos });
-                    }
+              {selectable && (
+                <th style={{ width: 44, backgroundColor: headerBg, padding: '6px 8px' }}>
+                  <Checkbox
+                    size="small"
+                    checked={allSelected}
+                    indeterminate={someSelected}
+                    onChange={toggleSelectAll}
+                  />
+                </th>
+              )}
+              {columns.map((col, idx) => (
+                <th
+                  key={col.id}
+                  style={{
+                    width: sortedRows.length === 0 ? undefined : computedWidths[col.id],
+                    backgroundColor: headerBg,
+                    cursor: col.sortable ? 'pointer' : 'default',
+                    position: 'sticky',
                   }}
-                  onMouseEnter={(e) => {
-                    if (!draggingId && !isSelected) e.currentTarget.style.backgroundColor = hoverBg;
-                  }}
-                  onMouseLeave={(e) => {
-                    cancelLongPress();
-                    if (!isSelected) e.currentTarget.style.backgroundColor = '';
-                  }}
-                  onPointerDown={(e) => handleRowPointerDown(e, row)}
-                  onPointerUp={cancelLongPress}
-                  onContextMenu={(e) => {
-                    if (!selectable) return;
-                    e.preventDefault();
-                    toggleRowSelection(row.id);
-                  }}
-                  onClick={(e) => {
-                    if (suppressClickRef.current) return;
-                    if (e.target.closest('button, input, a, .MuiCheckbox-root, .MuiChip-clickable')) {
-                      return;
-                    }
-                    if (onRowClick) onRowClick(row);
-                  }}
+                  onClick={() => handleSortClick(col)}
                 >
-                  {selectable && (
-                    <td style={{ width: 44, padding: '4px 8px' }}>
-                      <Checkbox
-                        size="small"
-                        checked={isSelected}
-                        onChange={() => toggleRowSelection(row.id)}
-                      />
-                    </td>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, pr: 1.25 }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {col.label}
+                    </span>
+                    {sortState.colId === col.id &&
+                      (sortState.dir === 'asc' ? (
+                        <ArrowUpwardIcon sx={{ fontSize: 13 }} />
+                      ) : (
+                        <ArrowDownwardIcon sx={{ fontSize: 13 }} />
+                      ))}
+                  </Box>
+                  {idx < columns.length - 1 && (
+                    <div
+                      className={`subscript-col-resizer ${resizingColId === col.id ? 'is-resizing' : ''}`}
+                      onPointerDown={(e) => startResize(e, col.id)}
+                      onClick={(e) => e.stopPropagation()}
+                    />
                   )}
-                  {columns.map((col) => (
-                    <td key={col.id} style={{ width: computedWidths[col.id] }}>
-                      {col.render ? col.render(row) : row[col.id]}
-                    </td>
-                  ))}
-                </tr>
-              );
-            })
-          )}
-        </tbody>
-      </table>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {sortedRows.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={columns.length + (selectable ? 1 : 0)}
+                  style={{ textAlign: 'center', padding: '44px 12px', opacity: 0.6 }}
+                >
+                  <Typography variant="body2">{emptyText}</Typography>
+                </td>
+              </tr>
+            ) : (
+              sortedRows.map((row) => {
+                const isSelected = selectedSet.has(row.id);
+                const isDragging = draggingId === row.id;
+                const isDropBefore =
+                  draggingId &&
+                  dragOverInfo.id === row.id &&
+                  draggingId !== row.id &&
+                  dragOverInfo.position === 'before';
+                const isDropAfter =
+                  draggingId &&
+                  dragOverInfo.id === row.id &&
+                  draggingId !== row.id &&
+                  dragOverInfo.position === 'after';
+                const isFlashing = lastDroppedId === row.id;
+
+                return (
+                  <tr
+                    key={row.id}
+                    className={[
+                      onRowClick ? 'is-clickable' : '',
+                      isDragging ? 'is-dragging' : '',
+                      isDropBefore ? 'is-drop-before' : '',
+                      isDropAfter ? 'is-drop-after' : '',
+                      isFlashing ? 'is-drop-flash' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    style={{ backgroundColor: isSelected ? selectedBg : undefined }}
+                    onMouseMove={(e) => {
+                      if (!draggingId || draggingId === row.id) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const pos = e.clientY - rect.top > rect.height / 2 ? 'after' : 'before';
+                      if (dragOverInfo.id !== row.id || dragOverInfo.position !== pos) {
+                        setDragOverInfo({ id: row.id, position: pos });
+                      }
+                    }}
+                    onMouseEnter={(e) => {
+                      if (!draggingId && !isSelected)
+                        e.currentTarget.style.backgroundColor = hoverBg;
+                    }}
+                    onMouseLeave={(e) => {
+                      cancelLongPress();
+                      if (!isSelected) e.currentTarget.style.backgroundColor = '';
+                    }}
+                    onPointerDown={(e) => handleRowPointerDown(e, row)}
+                    onPointerUp={cancelLongPress}
+                    onContextMenu={(e) => {
+                      if (!selectable) return;
+                      e.preventDefault();
+                      toggleRowSelection(row.id);
+                    }}
+                    onClick={(e) => {
+                      if (suppressClickRef.current) return;
+                      if (
+                        e.target.closest(
+                          'button, input, a, .MuiCheckbox-root, .MuiChip-clickable',
+                        )
+                      ) {
+                        return;
+                      }
+                      if (onRowClick) onRowClick(row);
+                    }}
+                  >
+                    {selectable && (
+                      <td style={{ width: 44, padding: '6px 8px' }}>
+                        <Checkbox
+                          size="small"
+                          checked={isSelected}
+                          onChange={() => toggleRowSelection(row.id)}
+                        />
+                      </td>
+                    )}
+                    {columns.map((col) => (
+                      <td key={col.id} style={{ width: computedWidths[col.id] }}>
+                        {col.render ? col.render(row) : row[col.id]}
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </Box>
     </Box>
   );
 }

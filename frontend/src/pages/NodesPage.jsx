@@ -37,6 +37,8 @@ import PlainHint from '../components/PlainHint.jsx';
 import DialogHeader from '../components/DialogHeader.jsx';
 import ConversionPreviewDialog from '../components/ConversionPreviewDialog.jsx';
 import TableToolbar from '../components/TableToolbar.jsx';
+import TypeFilterSelect from '../components/TypeFilterSelect.jsx';
+import ClipboardActions from '../components/ClipboardActions.jsx';
 import { ScopeChip, createLabelsColumn } from '../components/ResourceChips.jsx';
 
 export default function NodesPage() {
@@ -51,6 +53,7 @@ export default function NodesPage() {
   const [nodeScripts, setNodeScripts] = useState([]);
   const [nodePipelines, setNodePipelines] = useState([]);
   const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState('all');
   const [manualOrder, setManualOrder] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   const [cycleWarning, setCycleWarning] = useState(null);
@@ -111,11 +114,19 @@ export default function NodesPage() {
     loadData();
   }, [loadData]);
 
+  const nodeTypeOptions = useMemo(() => {
+    const present = new Set(nodes.map((n) => n.type).filter(Boolean));
+    return Array.from(present)
+      .sort((a, b) => (NODE_TYPE_SPECS[a]?.label || a).localeCompare(NODE_TYPE_SPECS[b]?.label || b))
+      .map((key) => ({ value: key, label: NODE_TYPE_SPECS[key]?.label || key }));
+  }, [nodes]);
+
   // Default canonical label sorting (labeled items first in lexicographical key=value order)
   const filteredNodes = useMemo(() => {
-    const matched = filterByQuery(nodes, search);
+    const byType = typeFilter === 'all' ? nodes : nodes.filter((n) => n.type === typeFilter);
+    const matched = filterByQuery(byType, search);
     return manualOrder ? matched : sortItemsByLabels(matched);
-  }, [nodes, search, manualOrder]);
+  }, [nodes, typeFilter, search, manualOrder]);
 
   const selectedNodes = useMemo(() => {
     const set = new Set(selectedIds);
@@ -156,6 +167,17 @@ export default function NodesPage() {
       <TableToolbar
         search={search}
         onSearchChange={setSearch}
+        searchWidth={{ xs: 155, sm: 260 }}
+        leftExtra={
+          nodeTypeOptions.length > 0 ? (
+            <TypeFilterSelect
+              value={typeFilter}
+              onChange={setTypeFilter}
+              options={nodeTypeOptions}
+              allLabel={t('common.allTypes')}
+            />
+          ) : null
+        }
         selectedCount={selectedIds.length}
         onBatchDelete={handleBatchDelete}
         selectionExtra={
@@ -207,6 +229,8 @@ export default function NodesPage() {
   }, [
     setToolbarContent,
     search,
+    typeFilter,
+    nodeTypeOptions,
     selectedIds.length,
     selectedNodes,
     filteredNodes,
@@ -416,7 +440,16 @@ export default function NodesPage() {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       {cycleWarning && (
-        <Box sx={{ px: 2, py: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
+        <Box
+          sx={{
+            px: 2,
+            py: 1,
+            mb: 1.25,
+            borderRadius: '18px',
+            bgcolor: 'var(--sub-card-bg)',
+            boxShadow: 'var(--sub-card-shadow)',
+          }}
+        >
           <PlainHint severity="error">
             {t('nodes.cyclesFound')} {cycleWarning.map((c) => c.names.join(' -> ')).join(' | ')}
           </PlainHint>
@@ -436,18 +469,15 @@ export default function NodesPage() {
             setEditingNode(node);
             setFormOpen(true);
           }}
-          draggableRows={!search.trim()}
+          draggableRows={!search.trim() && typeFilter === 'all'}
           onReorder={handleReorder}
         />
       </Box>
 
       <Box
         sx={{
-          px: 2,
-          py: 0.6,
-          borderTop: '1px solid',
-          borderColor: 'divider',
-          bgcolor: 'background.paper',
+          px: 1.5,
+          pt: 0.75,
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
@@ -512,6 +542,7 @@ export default function NodesPage() {
                   onChange={handleImportFileChange}
                 />
               </Button>
+              <ClipboardActions value={importText} onChange={setImportText} />
               {importText.trim() && (
                 <Chip
                   size="small"

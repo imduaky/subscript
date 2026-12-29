@@ -535,17 +535,18 @@ export default function SourceFormDialog({
         value={livePreviewOutput.text || ''}
         language={livePreviewOutput.lang || 'json'}
         minHeight="200px"
-        maxHeight="38vh"
+        maxHeight="46vh"
         readOnly
       />
 
       {previewLogs.length > 0 && (
         <Box
           sx={{
-            p: 1,
+            p: 1.25,
             border: '1px solid',
             borderColor: 'divider',
-            borderRadius: 1,
+            borderRadius: '16px',
+            bgcolor: 'var(--sub-surface-container)',
             maxHeight: 96,
             overflowY: 'auto',
             fontFamily: 'monospace',
@@ -587,7 +588,7 @@ export default function SourceFormDialog({
           id: 'preview',
           title: t('nodes.livePreviewTitle'),
           body: renderPreviewPanelBody(),
-          maxHeight: '72vh',
+          disableCompress: true,
         },
       ]
     : [];
@@ -606,10 +607,9 @@ export default function SourceFormDialog({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            px: 2.5,
-            py: 1.4,
-            borderBottom: '1px solid',
-            borderColor: 'divider',
+            px: 2.75,
+            pt: 2,
+            pb: 1,
           }}
         >
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
@@ -943,10 +943,9 @@ export default function SourceFormDialog({
 
                 <Box
                   sx={{
-                    px: 2.5,
-                    py: 1.25,
-                    borderTop: '1px solid',
-                    borderColor: 'divider',
+                    px: 2.75,
+                    pt: 1.25,
+                    pb: 2,
                     display: 'flex',
                     justifyContent: 'flex-end',
                     gap: 1,

@@ -7,11 +7,13 @@ import { oneDark } from '@codemirror/theme-one-dark';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../context/AppContext.jsx';
 import { createSubScriptIdeExtensions } from '../utils/subscriptIde.js';
+import ClipboardActions from './ClipboardActions.jsx';
 import '../styles/editor.css';
 
 /**
  * CodeMirror 6 editor with optional SubScript Mini-IDE autocomplete & hover documentation
- * (`ideKind`: `'request' | 'subscribe' | 'node_group' | 'node' | 'override'`).
+ * (`ideKind`: `'request' | 'subscribe' | 'node_group' | 'node' | 'override'`),
+ * plus an integrated floating MD3 Copy / Paste (Replace or Append) action pill.
  */
 export default function CodeEditor({
   value = '',
@@ -21,6 +23,7 @@ export default function CodeEditor({
   minHeight = '140px',
   maxHeight = '80vh',
   readOnly = false,
+  showClipboardActions = true,
 }) {
   const { resolvedThemeMode } = useApp();
   const { i18n } = useTranslation();
@@ -51,6 +54,16 @@ export default function CodeEditor({
 
   return (
     <div className="subscript-code-editor">
+      {showClipboardActions && (
+        <div className="subscript-code-editor-actions">
+          <ClipboardActions
+            value={value}
+            onChange={onChange}
+            readOnly={readOnly}
+            compact
+          />
+        </div>
+      )}
       <CodeMirror
         value={value}
         minHeight={minHeight}

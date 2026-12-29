@@ -2,10 +2,10 @@ import React, { useState, useEffect } from 'react';
 import {
   Box,
   Button,
+  ButtonBase,
   Chip,
   DialogActions,
   DialogContent,
-  Divider,
   IconButton,
   List,
   ListItem,
@@ -13,25 +13,37 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import { useTheme } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SaveIcon from '@mui/icons-material/Save';
+import DarkModeIcon from '@mui/icons-material/DarkMode';
+import LightModeIcon from '@mui/icons-material/LightMode';
+import SettingsBrightnessIcon from '@mui/icons-material/SettingsBrightness';
+import CheckIcon from '@mui/icons-material/Check';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../context/AppContext.jsx';
+import { MD3_COLOR_THEMES } from '../theme/theme.js';
 import AppDialog from '../components/AppDialog.jsx';
 import PlainHint from '../components/PlainHint.jsx';
 import DialogHeader from '../components/DialogHeader.jsx';
 
 export default function SettingsPage() {
   const { t } = useTranslation();
+  const theme = useTheme();
   const {
     mode,
     isOwner,
     backends,
     activeBackend,
+    themePref,
+    resolvedThemeMode,
+    colorTheme,
+    setThemeMode,
+    setColorTheme,
     addOrConnectBackend,
     selectBackendById,
     updateBackendById,
@@ -87,30 +99,146 @@ export default function SettingsPage() {
   const handleRefreshCache = async () => {
     try {
       const res = await request('/api/cache/refresh', { method: 'POST', body: {} });
-      notify(t('common.cacheRefreshed', { count: res.cleared }), 'success');
+      try {
+        sessionStorage.setItem(
+          'subscript_post_reload_toast',
+          JSON.stringify({
+            message: t('common.cacheRefreshed', { count: res.cleared }),
+            severity: 'success',
+          }),
+        );
+      } catch {
+        // ignore storage errors
+      }
+      window.location.reload();
     } catch (err) {
       notify(err.message, 'error');
     }
   };
 
+  const themeModes = [
+    { id: 'system', label: t('settings.themeSystem'), icon: <SettingsBrightnessIcon fontSize="small" /> },
+    { id: 'light', label: t('settings.themeLight'), icon: <LightModeIcon fontSize="small" /> },
+    { id: 'dark', label: t('settings.themeDark'), icon: <DarkModeIcon fontSize="small" /> },
+  ];
+
+  const bubbleCardSx = {
+    p: 3,
+    borderRadius: '26px',
+    bgcolor: 'var(--sub-card-bg)',
+    boxShadow: 'var(--sub-card-shadow)',
+    minWidth: 0,
+  };
+
   return (
-    <Box sx={{ p: 2.5, bgcolor: 'background.paper', minHeight: '100%' }}>
-      <Stack spacing={3} divider={<Divider />}>
-        {/* Multi-Backend Manager (supports renaming & editing) */}
-        <Box>
+    <Box sx={{ width: '100%', maxWidth: 1380, mx: 'auto', py: 0.5, pb: 2 }}>
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', lg: 'repeat(2, minmax(0, 1fr))' },
+          gap: 2.25,
+          alignItems: 'start',
+        }}
+      >
+        {/* Appearance Mode & MD3 Color Theme Presets Bubble */}
+        <Box sx={bubbleCardSx}>
+          <Typography variant="subtitle1" fontWeight={600} gutterBottom>
+            {t('settings.appearanceSection')}
+          </Typography>
+          <Stack spacing={2} sx={{ mt: 1.25 }}>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              {themeModes.map((opt) => (
+                <Button
+                  key={opt.id}
+                  size="small"
+                  variant={themePref === opt.id ? 'contained' : 'outlined'}
+                  startIcon={opt.icon}
+                  onClick={() => setThemeMode(opt.id)}
+                >
+                  {opt.label}
+                </Button>
+              ))}
+            </Stack>
+
+            <Box>
+              <Typography variant="caption" color="text.secondary" fontWeight={600} sx={{ display: 'block', mb: 1 }}>
+                {t('settings.colorThemeLabel')}
+              </Typography>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                {MD3_COLOR_THEMES.map((preset) => {
+                  const selected = colorTheme === preset.id;
+                  const mainSwatch =
+                    resolvedThemeMode === 'dark' ? preset.swatch.dark : preset.swatch.light;
+                  return (
+                    <ButtonBase
+                      key={preset.id}
+                      onClick={() => setColorTheme(preset.id)}
+                      sx={{
+                        borderRadius: '9999px',
+                        px: 1.5,
+                        py: 0.75,
+                        gap: 1,
+                        border: '1.5px solid',
+                        borderColor: selected ? 'primary.main' : 'transparent',
+                        bgcolor: selected ? theme.md3.secondaryContainer : theme.md3.surfaceLow,
+                        color: selected ? theme.md3.onSecondaryContainer : 'text.primary',
+                        transition:
+                          'background-color 160ms ease, border-color 160ms ease, transform 120ms ease',
+                        '&:hover': {
+                          bgcolor: selected ? theme.md3.secondaryContainer : theme.md3.surfaceContainer,
+                        },
+                        '&:active': {
+                          transform: 'scale(0.97)',
+                        },
+                      }}
+                    >
+                      <Box
+                        sx={{
+                          width: 22,
+                          height: 22,
+                          borderRadius: '9999px',
+                          bgcolor: mainSwatch,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {selected && (
+                          <CheckIcon
+                            sx={{
+                              fontSize: 14,
+                              color: resolvedThemeMode === 'dark' ? '#111418' : '#ffffff',
+                            }}
+                          />
+                        )}
+                      </Box>
+                      <Typography variant="body2" fontWeight={selected ? 600 : 500}>
+                        {t(`settings.colorTheme_${preset.id}`)}
+                      </Typography>
+                    </ButtonBase>
+                  );
+                })}
+              </Stack>
+            </Box>
+          </Stack>
+        </Box>
+
+        {/* Multi-Backend Manager Bubble */}
+        <Box sx={bubbleCardSx}>
           <Typography variant="subtitle1" fontWeight={600} gutterBottom>
             {t('settings.backendsSection')}
           </Typography>
           <PlainHint sx={{ mb: 1.5 }}>{t('connect.backendUrlHint')}</PlainHint>
 
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 2, maxWidth: 740 }}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 2 }}>
             <TextField
               label={t('connect.backendNameLabel')}
               size="small"
               autoComplete="off"
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
-              sx={{ width: { sm: 200 } }}
+              sx={{ width: { sm: 165 } }}
             />
             <TextField
               label={t('connect.backendUrlLabel')}
@@ -126,20 +254,34 @@ export default function SettingsPage() {
               startIcon={<AddIcon />}
               disabled={busy}
               onClick={handleAddBackend}
-              sx={{ whiteSpace: 'nowrap' }}
+              sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}
             >
               {t('settings.addBackend')}
             </Button>
           </Stack>
 
-          <List dense sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, maxWidth: 740 }}>
+          <List
+            dense
+            sx={{
+              borderRadius: '20px',
+              overflow: 'hidden',
+              bgcolor: theme.md3.surfaceLow,
+              p: 0.75,
+            }}
+          >
             {backends.map((b) => {
               const isActive = mode === 'backend' && activeBackend?.id === b.id;
               return (
                 <ListItem
                   key={b.id}
-                  divider
-                  sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}
+                  sx={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    gap: 1,
+                    borderRadius: '14px',
+                    mb: 0.5,
+                    bgcolor: isActive ? `rgba(${theme.md3.primaryRgb}, 0.08)` : 'transparent',
+                  }}
                 >
                   <Box sx={{ minWidth: 0 }}>
                     <Stack direction="row" spacing={1} alignItems="center">
@@ -185,7 +327,14 @@ export default function SettingsPage() {
                 </ListItem>
               );
             })}
-            <ListItem sx={{ display: 'flex', justifyContent: 'space-between' }}>
+            <ListItem
+              sx={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                borderRadius: '14px',
+                bgcolor: mode === 'local' ? `rgba(${theme.md3.primaryRgb}, 0.08)` : 'transparent',
+              }}
+            >
               <Stack direction="row" spacing={1} alignItems="center">
                 <Typography variant="body2" fontWeight={500}>
                   {t('app.modeLocal')}
@@ -201,30 +350,13 @@ export default function SettingsPage() {
           </List>
         </Box>
 
-        {/* Backend Remote Script & Resource Cache Control (Administrators only) */}
-        {mode === 'backend' && isOwner && (
-          <Box>
-            <Typography variant="subtitle1" fontWeight={600} gutterBottom>
-              {t('settings.cacheSection')}
-            </Typography>
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<RefreshIcon fontSize="small" />}
-              onClick={handleRefreshCache}
-            >
-              {t('common.refreshCache')}
-            </Button>
-          </Box>
-        )}
-
-        {/* Browser Storage Cleanup */}
-        <Box>
+        {/* Browser Storage Cleanup Bubble */}
+        <Box sx={bubbleCardSx}>
           <Typography variant="subtitle1" fontWeight={600} gutterBottom>
             {t('settings.storageSection')}
           </Typography>
-          <PlainHint sx={{ mb: 1.5 }}>{t('settings.storageDesc')}</PlainHint>
-          <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
+          <PlainHint sx={{ mb: 1.75 }}>{t('settings.storageDesc')}</PlainHint>
+          <Stack direction="row" spacing={1.25} flexWrap="wrap" useFlexGap>
             <Button
               size="small"
               variant="outlined"
@@ -260,7 +392,26 @@ export default function SettingsPage() {
             </Button>
           </Stack>
         </Box>
-      </Stack>
+
+        {/* Backend Remote Script & Resource Cache Control Bubble (Administrators only) */}
+        {mode === 'backend' && isOwner && (
+          <Box sx={bubbleCardSx}>
+            <Typography variant="subtitle1" fontWeight={600} gutterBottom>
+              {t('settings.cacheSection')}
+            </Typography>
+            <Box sx={{ mt: 1.5 }}>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<RefreshIcon fontSize="small" />}
+                onClick={handleRefreshCache}
+              >
+                {t('common.refreshCache')}
+              </Button>
+            </Box>
+          </Box>
+        )}
+      </Box>
 
       {/* Edit Backend Name / URL Dialog */}
       <AppDialog open={editOpen} onClose={() => setEditOpen(false)} maxWidth="xs" fullWidth>

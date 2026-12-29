@@ -82,7 +82,13 @@ export default function NodeProtocolFields({
                   {peers.map((peer, idx) => (
                     <Box
                       key={peer._uid || idx}
-                      sx={{ p: 1.5, borderRadius: 1, border: '1px solid', borderColor: 'divider' }}
+                      sx={{
+                        p: 1.75,
+                        borderRadius: '16px',
+                        border: '1px solid',
+                        borderColor: 'divider',
+                        bgcolor: 'var(--sub-surface-low)',
+                      }}
                     >
                       <Stack
                         direction="row"

@@ -478,7 +478,12 @@ export default function NodeFormDialog({
     : openPanels
         .map((pid) => {
           const rendered = renderNodeSidePanel(pid, sidePanelCtx);
-          return rendered ? { id: pid, ...rendered } : null;
+          if (!rendered) return null;
+          return {
+            id: pid,
+            ...rendered,
+            ...(pid === 'preview' ? { disableCompress: true } : {}),
+          };
         })
         .filter(Boolean);
 
@@ -499,10 +504,9 @@ export default function NodeFormDialog({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                px: 2.5,
-                py: 1.4,
-                borderBottom: '1px solid',
-                borderColor: 'divider',
+                px: 2.75,
+                pt: 2,
+                pb: 1,
               }}
             >
               <Typography variant="h6">{t('nodes.chooseTypeTitle')}</Typography>
@@ -531,10 +535,9 @@ export default function NodeFormDialog({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                px: 2.5,
-                py: 1.4,
-                borderBottom: '1px solid',
-                borderColor: 'divider',
+                px: 2.75,
+                pt: 2,
+                pb: 1,
               }}
             >
               <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
@@ -907,10 +910,9 @@ export default function NodeFormDialog({
                   sx={{
                     display: 'flex',
                     justifyContent: 'flex-end',
-                    px: 2.5,
-                    py: 1.4,
-                    borderTop: '1px solid',
-                    borderColor: 'divider',
+                    px: 2.75,
+                    pt: 1.25,
+                    pb: 2,
                   }}
                 >
                   <Button variant="contained" startIcon={<SaveIcon />} onClick={handleSubmit}>

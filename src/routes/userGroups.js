@@ -8,6 +8,13 @@ import crypto from 'node:crypto';
 import { validateLabels, normalizeLabels } from '@subscript/core';
 import { resolveOptionalLabels } from './helpers.js';
 
+function parseGroupColor(raw) {
+  const clean = String(raw ?? '').trim();
+  if (!clean) return { valid: true, color: '' };
+  if (/^#[0-9a-fA-F]{6}$/.test(clean)) return { valid: true, color: clean.toLowerCase() };
+  return { valid: false, error: 'User group color must be a valid 6-digit hex color (e.g. #c45882)' };
+}
+
 function hydrateUserGroup(db, row) {
   const userIds = db.raw
     .prepare(`SELECT user_id FROM user_group_members WHERE user_group_id = ?`)
@@ -34,6 +41,7 @@ function hydrateUserGroup(db, row) {
     id: row.id,
     name: row.name,
     description: row.description,
+    color: row.color || '',
     isOwnerGroup: Boolean(row.is_owner_group),
     labels: normalizeLabels(JSON.parse(row.labels_json || '{}')),
     nodeLabelSelector: row.node_label_selector || '',
@@ -128,6 +136,7 @@ export function registerUserGroupRoutes(app, { db, auth }) {
     const {
       name,
       description = '',
+      color = '',
       labels = {},
       nodeLabelSelector = '',
       userIds = [],
@@ -139,6 +148,9 @@ export function registerUserGroupRoutes(app, { db, auth }) {
     const cleanName = String(name || '').trim();
     if (!cleanName) return reply.code(400).send({ error: 'User group name is required' });
 
+    const colorRes = parseGroupColor(color);
+    if (!colorRes.valid) return reply.code(400).send({ error: colorRes.error });
+
     const labelRes = validateLabels(labels);
     if (!labelRes.valid) return reply.code(400).send({ error: labelRes.errors.join('; ') });
 
@@ -149,13 +161,14 @@ export function registerUserGroupRoutes(app, { db, auth }) {
     const now = Date.now();
     db.raw
       .prepare(
-        `INSERT INTO user_groups (id, name, description, labels_json, node_label_selector, is_owner_group, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+        `INSERT INTO user_groups (id, name, description, color, labels_json, node_label_selector, is_owner_group, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
       .run(
         id,
         cleanName,
         String(description),
+        colorRes.color,
         JSON.stringify(labelRes.labels),
         String(nodeLabelSelector || '').trim(),
         now,
@@ -174,6 +187,7 @@ export function registerUserGroupRoutes(app, { db, auth }) {
     const {
       name,
       description,
+      color,
       labels,
       nodeLabelSelector,
       userIds,
@@ -182,6 +196,9 @@ export function registerUserGroupRoutes(app, { db, auth }) {
       pipelineIds,
       subscriptionIds,
     } = request.body || {};
+
+    const colorRes = color !== undefined ? parseGroupColor(color) : { valid: true, color: row.color || '' };
+    if (!colorRes.valid) return reply.code(400).send({ error: colorRes.error });
 
     const labelRes = resolveOptionalLabels(labels, row.labels_json);
     if (!labelRes.valid) return reply.code(400).send({ error: labelRes.error });
@@ -211,9 +228,9 @@ export function registerUserGroupRoutes(app, { db, auth }) {
 
     db.raw
       .prepare(
-        `UPDATE user_groups SET name = ?, description = ?, labels_json = ?, node_label_selector = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE user_groups SET name = ?, description = ?, color = ?, labels_json = ?, node_label_selector = ?, updated_at = ? WHERE id = ?`,
       )
-      .run(cleanName, cleanDesc, nextLabels, cleanSelector, Date.now(), row.id);
+      .run(cleanName, cleanDesc, colorRes.color, nextLabels, cleanSelector, Date.now(), row.id);
 
     saveGroupRelations(db, row.id, { userIds, nodeIds, nodeGroupIds, pipelineIds, subscriptionIds });
     const updated = db.raw.prepare(`SELECT * FROM user_groups WHERE id = ?`).get(row.id);

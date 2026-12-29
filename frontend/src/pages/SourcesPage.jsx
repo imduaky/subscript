@@ -22,6 +22,7 @@ import {
 } from '../utils/uiHelpers.js';
 import ResizableTable from '../components/ResizableTable.jsx';
 import TableToolbar from '../components/TableToolbar.jsx';
+import TypeFilterSelect from '../components/TypeFilterSelect.jsx';
 import SourceFormDialog from '../components/SourceFormDialog.jsx';
 import ConversionPreviewDialog from '../components/ConversionPreviewDialog.jsx';
 import { ScopeChip, createLabelsColumn } from '../components/ResourceChips.jsx';
@@ -34,6 +35,7 @@ export default function SourcesPage() {
   const [subscribeScripts, setSubscribeScripts] = useState([]);
   const [subscribePipelines, setSubscribePipelines] = useState([]);
   const [search, setSearch] = useState('');
+  const [modeFilter, setModeFilter] = useState('all');
   const [selectedIds, setSelectedIds] = useState([]);
   const [fetchingIds, setFetchingIds] = useState({});
 
@@ -60,15 +62,14 @@ export default function SourcesPage() {
     loadAll();
   }, [loadAll]);
 
-  const filteredSources = useMemo(
-    () =>
-      sortItemsByLabels(
-        filterByQuery(sources, search, {
-          getText: (s) => [s.name, s.mode, s.format, s.lastFetchStatus],
-        }),
-      ),
-    [sources, search],
-  );
+  const filteredSources = useMemo(() => {
+    const byMode = modeFilter === 'all' ? sources : sources.filter((s) => s.mode === modeFilter);
+    return sortItemsByLabels(
+      filterByQuery(byMode, search, {
+        getText: (s) => [s.name, s.mode, s.format, s.lastFetchStatus],
+      }),
+    );
+  }, [sources, modeFilter, search]);
 
   const openCreate = useCallback(() => {
     setEditing(null);
@@ -101,6 +102,19 @@ export default function SourcesPage() {
       <TableToolbar
         search={search}
         onSearchChange={setSearch}
+        searchWidth={{ xs: 155, sm: 260 }}
+        leftExtra={
+          <TypeFilterSelect
+            value={modeFilter}
+            onChange={setModeFilter}
+            options={[
+              { value: 'auto', label: t('sources.modeAuto') },
+              { value: 'manual_fetch', label: t('sources.modeManualFetch') },
+              { value: 'manual_input', label: t('sources.modeManualInput') },
+            ]}
+            allLabel={t('sources.mode')}
+          />
+        }
         selectedCount={editableSelectedCount}
         onBatchDelete={handleBatchDelete}
       >
@@ -110,7 +124,7 @@ export default function SourcesPage() {
       </TableToolbar>,
     );
     return () => setToolbarContent(null);
-  }, [setToolbarContent, t, search, editableSelectedCount, handleBatchDelete, openCreate]);
+  }, [setToolbarContent, t, search, modeFilter, editableSelectedCount, handleBatchDelete, openCreate]);
 
   const handleOpenEdit = useCallback(
     async (src) => {

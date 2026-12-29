@@ -12,12 +12,13 @@ import {
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import { useTranslation } from 'react-i18next';
-import { filterByQuery, sortItemsByLabels } from '@subscript/core';
+import { TARGET_PLATFORMS, filterByQuery, sortItemsByLabels } from '@subscript/core';
 import { useApp } from '../context/AppContext.jsx';
 import { localDb } from '../services/localDb.js';
 import ResizableTable from '../components/ResizableTable.jsx';
 import OverrideFormDialog from '../components/OverrideFormDialog.jsx';
 import TableToolbar from '../components/TableToolbar.jsx';
+import TypeFilterSelect from '../components/TypeFilterSelect.jsx';
 import { SourceTypeChip, createLabelsColumn } from '../components/ResourceChips.jsx';
 
 export default function OverridesPage() {
@@ -27,6 +28,8 @@ export default function OverridesPage() {
 
   const [overrides, setOverrides] = useState([]);
   const [search, setSearch] = useState('');
+  const [targetFilter, setTargetFilter] = useState('all');
+  const [formatFilter, setFormatFilter] = useState('all');
   const [selectedIds, setSelectedIds] = useState([]);
   const [showAnonymous, setShowAnonymous] = useState(false);
 
@@ -74,10 +77,14 @@ export default function OverridesPage() {
     loadData();
   }, [loadData]);
 
-  const filteredOverrides = useMemo(
-    () => sortItemsByLabels(filterByQuery(overrides, search)),
-    [overrides, search],
-  );
+  const filteredOverrides = useMemo(() => {
+    const byFilters = overrides.filter((o) => {
+      if (targetFilter !== 'all' && o.target !== targetFilter) return false;
+      if (formatFilter !== 'all' && o.format !== formatFilter) return false;
+      return true;
+    });
+    return sortItemsByLabels(filterByQuery(byFilters, search));
+  }, [overrides, targetFilter, formatFilter, search]);
 
   const openCreate = useCallback(() => {
     setEditing(null);
@@ -110,17 +117,37 @@ export default function OverridesPage() {
         selectedCount={selectedIds.length}
         onBatchDelete={handleBatchDelete}
         leftExtra={
-          <FormControlLabel
-            control={
-              <Switch
-                size="small"
-                checked={showAnonymous}
-                onChange={(e) => setShowAnonymous(e.target.checked)}
-              />
-            }
-            label={<Typography variant="caption" sx={{ whiteSpace: 'nowrap' }}>{t('common.showAnonymous')}</Typography>}
-            sx={{ ml: 0.5 }}
-          />
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ flexShrink: 0 }}>
+            <TypeFilterSelect
+              value={targetFilter}
+              onChange={setTargetFilter}
+              options={TARGET_PLATFORMS.map((p) => ({ value: p.id, label: p.label }))}
+              allLabel={t('overrides.target')}
+              minWidth={108}
+            />
+            <TypeFilterSelect
+              value={formatFilter}
+              onChange={setFormatFilter}
+              options={[
+                { value: 'js', label: 'JS' },
+                { value: 'json', label: 'JSON' },
+                { value: 'yaml', label: 'YAML' },
+              ]}
+              allLabel={t('overrides.format')}
+              minWidth={90}
+            />
+            <FormControlLabel
+              control={
+                <Switch
+                  size="small"
+                  checked={showAnonymous}
+                  onChange={(e) => setShowAnonymous(e.target.checked)}
+                />
+              }
+              label={<Typography variant="caption" sx={{ whiteSpace: 'nowrap' }}>{t('common.showAnonymous')}</Typography>}
+              sx={{ ml: 0.25 }}
+            />
+          </Stack>
         }
       >
         <Button size="small" variant="contained" startIcon={<AddIcon fontSize="small" />} onClick={openCreate}>
@@ -129,7 +156,7 @@ export default function OverridesPage() {
       </TableToolbar>,
     );
     return () => setToolbarContent(null);
-  }, [setToolbarContent, t, search, showAnonymous, selectedIds.length, handleBatchDelete, openCreate]);
+  }, [setToolbarContent, t, search, targetFilter, formatFilter, showAnonymous, selectedIds.length, handleBatchDelete, openCreate]);
 
   const handleDelete = useCallback(
     async (ov) => {

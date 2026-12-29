@@ -15,6 +15,7 @@ import {
   saveBackendToken,
 } from "../services/api.js";
 import { localDb } from "../services/localDb.js";
+import { DEFAULT_COLOR_THEME, resolveColorThemeId } from "../theme/theme.js";
 
 const AppContext = createContext(null);
 
@@ -40,6 +41,15 @@ export function AppProvider({ children }) {
   const [themePref, setThemePref] = useState(
     () => localStorage.getItem(STORAGE_KEYS.THEME) || "system",
   );
+  const [colorTheme, setColorThemeState] = useState(() =>
+    resolveColorThemeId(
+      localStorage.getItem(STORAGE_KEYS.COLOR_THEME) || DEFAULT_COLOR_THEME,
+    ),
+  );
+  const [viewMode, setViewModeState] = useState(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.VIEW_MODE);
+    return saved === "table" || saved === "bubble" ? saved : "bubble";
+  });
   const [systemDark, setSystemDark] = useState(() => detectSystemDark());
 
   const [user, setUser] = useState(null);
@@ -75,6 +85,26 @@ export function AppProvider({ children }) {
     setToast({ open: true, severity, message });
   }, []);
 
+  // Show deferred toast persisted across a full-page reload (e.g. after Refresh Cache)
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem("subscript_post_reload_toast");
+      if (raw) {
+        sessionStorage.removeItem("subscript_post_reload_toast");
+        const parsed = JSON.parse(raw);
+        if (parsed?.message) {
+          setToast({
+            open: true,
+            severity: parsed.severity || "success",
+            message: parsed.message,
+          });
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const closeToast = useCallback(() => {
     setToast((prev) => ({ ...prev, open: false }));
   }, []);
@@ -85,6 +115,18 @@ export function AppProvider({ children }) {
       : "system";
     setThemePref(valid);
     localStorage.setItem(STORAGE_KEYS.THEME, valid);
+  }, []);
+
+  const setColorTheme = useCallback((nextColor) => {
+    const valid = resolveColorThemeId(nextColor);
+    setColorThemeState(valid);
+    localStorage.setItem(STORAGE_KEYS.COLOR_THEME, valid);
+  }, []);
+
+  const setViewMode = useCallback((nextMode) => {
+    const valid = nextMode === "table" ? "table" : "bubble";
+    setViewModeState(valid);
+    localStorage.setItem(STORAGE_KEYS.VIEW_MODE, valid);
   }, []);
 
   const persistBackends = useCallback((nextList) => {
@@ -295,6 +337,8 @@ export function AppProvider({ children }) {
       backendUrl,
       themePref,
       resolvedThemeMode,
+      colorTheme,
+      viewMode,
       user,
       isOwner,
       backendHealth,
@@ -304,6 +348,8 @@ export function AppProvider({ children }) {
       notify,
       closeToast,
       setThemeMode,
+      setColorTheme,
+      setViewMode,
       addOrConnectBackend,
       selectBackendById,
       updateBackendById,
@@ -322,6 +368,8 @@ export function AppProvider({ children }) {
       backendUrl,
       themePref,
       resolvedThemeMode,
+      colorTheme,
+      viewMode,
       user,
       isOwner,
       backendHealth,
@@ -330,6 +378,8 @@ export function AppProvider({ children }) {
       notify,
       closeToast,
       setThemeMode,
+      setColorTheme,
+      setViewMode,
       addOrConnectBackend,
       selectBackendById,
       updateBackendById,

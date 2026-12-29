@@ -1,13 +1,35 @@
 /* CodeMirror 6 wrapper: expands naturally to fit full content and scrolls only past 80vh */
 .subscript-code-editor {
-  border-radius: 4px;
+  position: relative;
+  border-radius: 16px;
   overflow: hidden;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  transition: border-color 150ms ease;
+  border: 1px solid var(--sub-divider, rgba(148, 163, 184, 0.35));
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+/* Floating MD3 pill toolbar for inline Copy & Paste (Replace / Append) */
+.subscript-code-editor-actions {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 6;
+  padding: 2px 4px;
+  border-radius: 9999px;
+  background-color: var(--sub-card-bg);
+  box-shadow: var(--sub-card-shadow);
+  opacity: 0.78;
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.subscript-code-editor:hover .subscript-code-editor-actions,
+.subscript-code-editor:focus-within .subscript-code-editor-actions,
+.subscript-code-editor-actions:hover {
+  opacity: 1;
 }
 
 .subscript-code-editor:focus-within {
-  border-color: #0288d1;
+  border-color: var(--sub-primary, #0277bd);
+  box-shadow: 0 0 0 1px rgba(var(--sub-primary-rgb, 2, 119, 189), 0.22);
 }
 
 .subscript-code-editor .cm-editor {
@@ -23,7 +45,7 @@
 
 /* Mini-IDE Autocomplete & Hover Documentation Tooltips */
 .cm-tooltip.cm-tooltip-autocomplete {
-  border-radius: 6px;
+  border-radius: 14px;
   overflow: hidden;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -31,8 +53,8 @@
 }
 
 .cm-tooltip.cm-completionInfo {
-  border-radius: 6px;
-  padding: 6px 10px;
+  border-radius: 14px;
+  padding: 8px 12px;
   font-size: 12px;
   line-height: 1.45;
   max-width: 320px;

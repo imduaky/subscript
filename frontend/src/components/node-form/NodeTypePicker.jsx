@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { Box, ButtonBase, Chip, Divider, Grid, Paper, Stack, Typography } from '@mui/material';
+import { useTheme } from '@mui/material/styles';
 import UploadIcon from '@mui/icons-material/Upload';
 import HubIcon from '@mui/icons-material/Hub';
 import RouterIcon from '@mui/icons-material/Router';
@@ -14,6 +15,7 @@ import { NODE_TYPE_SPECS, SUPPORTED_NODE_TYPES, NODE_CATEGORIES } from '@subscri
  */
 export default function NodeTypePicker({ onSelectType, onOpenBatchImport }) {
   const { t } = useTranslation();
+  const theme = useTheme();
 
   const groupedTypes = useMemo(() => {
     const groups = [
@@ -56,25 +58,45 @@ export default function NodeTypePicker({ onSelectType, onOpenBatchImport }) {
           <Paper
             variant="outlined"
             sx={{
+              borderRadius: '20px',
               overflow: 'hidden',
-              borderColor: 'primary.main',
-              transition: 'background-color 150ms ease, border-color 150ms ease',
-              '&:hover': { bgcolor: 'action.hover' },
+              bgcolor: `rgba(${theme.md3.primaryRgb}, ${theme.palette.mode === 'dark' ? 0.14 : 0.08})`,
+              borderColor: `rgba(${theme.md3.primaryRgb}, ${theme.palette.mode === 'dark' ? 0.36 : 0.28})`,
+              transition: 'background-color 180ms ease, border-color 180ms ease, transform 160ms ease',
+              '&:hover': {
+                bgcolor: `rgba(${theme.md3.primaryRgb}, ${theme.palette.mode === 'dark' ? 0.2 : 0.13})`,
+                borderColor: 'primary.main',
+                transform: 'translateY(-1px)',
+              },
             }}
           >
             <ButtonBase
               onClick={onOpenBatchImport}
               sx={{
                 width: '100%',
-                p: 1.75,
+                p: 2,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'flex-start',
                 textAlign: 'left',
-                gap: 1.5,
+                gap: 1.75,
               }}
             >
-              <UploadIcon color="primary" />
+              <Box
+                sx={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: '9999px',
+                  bgcolor: theme.md3.primaryContainer,
+                  color: theme.md3.onPrimaryContainer,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <UploadIcon fontSize="small" />
+              </Box>
               <Box sx={{ minWidth: 0 }}>
                 <Typography variant="subtitle2" fontWeight={600} color="primary">
                   {t('nodes.batchImportCard')}
@@ -103,11 +125,15 @@ export default function NodeTypePicker({ onSelectType, onOpenBatchImport }) {
                 <Paper
                   variant="outlined"
                   sx={{
+                    borderRadius: '16px',
                     overflow: 'hidden',
-                    transition: 'border-color 150ms ease, background-color 150ms ease',
+                    bgcolor: theme.md3.surfaceLow,
+                    transition:
+                      'border-color 160ms ease, background-color 160ms ease, transform 150ms ease',
                     '&:hover': {
                       borderColor: 'primary.main',
-                      bgcolor: 'action.hover',
+                      bgcolor: theme.md3.surfaceContainer,
+                      transform: 'translateY(-1px)',
                     },
                   }}
                 >

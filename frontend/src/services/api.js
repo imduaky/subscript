@@ -10,6 +10,8 @@ export const STORAGE_KEYS = {
   BACKEND_URL: 'subscript_backend_url', // Legacy fallback
   TOKENS: 'subscript_backend_tokens',   // JSON map { [backendId]: jwt }
   THEME: 'subscript_theme',             // 'system' | 'light' | 'dark'
+  COLOR_THEME: 'subscript_color_theme', // 'sky' | 'indigo' | 'sage' | 'teal' | 'lavender' | 'coral'
+  VIEW_MODE: 'subscript_view_mode',     // 'bubble' | 'table'
 };
 
 function normalizeBackendBase(input) {

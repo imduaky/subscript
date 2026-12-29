@@ -30,6 +30,7 @@ import BubblePickerDialog from '../components/BubblePickerDialog.jsx';
 import LabelEditor from '../components/LabelEditor.jsx';
 import TableToolbar from '../components/TableToolbar.jsx';
 import { createLabelsColumn } from '../components/ResourceChips.jsx';
+import { UserGroupChip, UserGroupColorPicker } from '../components/UserGroupChip.jsx';
 
 export default function UserGroupsPage() {
   const { t } = useTranslation();
@@ -48,6 +49,7 @@ export default function UserGroupsPage() {
   const [editing, setEditing] = useState(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [color, setColor] = useState('');
   const [labels, setLabels] = useState({});
   const [userIds, setUserIds] = useState([]);
   const [nodeIds, setNodeIds] = useState([]);
@@ -98,6 +100,7 @@ export default function UserGroupsPage() {
     setEditing(null);
     setName('');
     setDescription('');
+    setColor('');
     setLabels({});
     setUserIds([]);
     setNodeIds([]);
@@ -144,6 +147,7 @@ export default function UserGroupsPage() {
     setEditing(ug);
     setName(ug.name);
     setDescription(ug.description || '');
+    setColor(ug.color || '');
     setLabels(ug.labels || {});
     setUserIds(ug.userIds || []);
     setNodeIds(ug.nodeIds || []);
@@ -159,6 +163,7 @@ export default function UserGroupsPage() {
       const body = {
         name,
         description,
+        color,
         labels,
         userIds,
         nodeIds,
@@ -269,9 +274,13 @@ export default function UserGroupsPage() {
         sortable: true,
         render: (ug) => (
           <Stack direction="row" spacing={1} alignItems="center">
-            <Typography variant="body2" fontWeight={500} noWrap>
-              {ug.name}
-            </Typography>
+            {ug.color ? (
+              <UserGroupChip group={ug} compact={false} sx={{ height: 24, fontSize: 12 }} />
+            ) : (
+              <Typography variant="body2" fontWeight={500} noWrap>
+                {ug.name}
+              </Typography>
+            )}
             {ug.isOwnerGroup && (
               <Chip
                 size="small"
@@ -357,7 +366,7 @@ export default function UserGroupsPage() {
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <Box sx={{ px: 2, py: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
+      <Box sx={{ px: 0.75, pb: 0.75 }}>
         <PlainHint>{t('userGroups.subtitle')}</PlainHint>
       </Box>
       <Box sx={{ flex: 1, minHeight: 0 }}>
@@ -396,6 +405,8 @@ export default function UserGroupsPage() {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
+
+            <UserGroupColorPicker value={color} onChange={setColor} groupName={name} />
 
             <Box>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.75 }}>

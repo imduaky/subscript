@@ -50,6 +50,7 @@ import DialogHeader from '../components/DialogHeader.jsx';
 import LabelEditor from '../components/LabelEditor.jsx';
 import PipelineConfigForm from '../components/PipelineConfigForm.jsx';
 import TableToolbar from '../components/TableToolbar.jsx';
+import TypeFilterSelect from '../components/TypeFilterSelect.jsx';
 import { createLabelsColumn } from '../components/ResourceChips.jsx';
 
 function buildDefaultConfigValues(pipeline, existing = {}) {
@@ -73,6 +74,7 @@ export default function SubscriptionsPage() {
   const [pipelines, setPipelines] = useState([]);
   const [links, setLinks] = useState([]);
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [selectedIds, setSelectedIds] = useState([]);
 
   // Tabbed Create / Edit Subscription Link dialog state
@@ -123,15 +125,17 @@ export default function SubscriptionsPage() {
     [pipelines],
   );
 
-  const filteredLinks = useMemo(
-    () =>
-      sortItemsByLabels(
-        filterByQuery(links, search, {
-          getText: (l) => [l.name, pipelineById[l.pipelineId]?.name || ''],
-        }),
-      ),
-    [links, search, pipelineById],
-  );
+  const filteredLinks = useMemo(() => {
+    const byStatus =
+      statusFilter === 'all'
+        ? links
+        : links.filter((l) => (statusFilter === 'enabled' ? Boolean(l.enabled) : !l.enabled));
+    return sortItemsByLabels(
+      filterByQuery(byStatus, search, {
+        getText: (l) => [l.name, pipelineById[l.pipelineId]?.name || ''],
+      }),
+    );
+  }, [links, statusFilter, search, pipelineById]);
 
   const formPipeline = useMemo(
     () => pipelineById[pipelineId] || null,
@@ -239,7 +243,19 @@ export default function SubscriptionsPage() {
       <TableToolbar
         search={search}
         onSearchChange={setSearch}
-        searchWidth={{ xs: 160, sm: 290 }}
+        searchWidth={{ xs: 155, sm: 260 }}
+        leftExtra={
+          <TypeFilterSelect
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={[
+              { value: 'enabled', label: t('common.enabled') },
+              { value: 'disabled', label: t('common.disabledOption') },
+            ]}
+            allLabel={t('subscriptions.statusCol')}
+            minWidth={102}
+          />
+        }
         selectedCount={selectedIds.length}
         onBatchDelete={handleBatchDelete}
       >
@@ -255,7 +271,7 @@ export default function SubscriptionsPage() {
       </TableToolbar>,
     );
     return () => setToolbarContent(null);
-  }, [setToolbarContent, t, search, selectedIds.length, handleBatchDelete, openCreateDialog, pipelines.length]);
+  }, [setToolbarContent, t, search, statusFilter, selectedIds.length, handleBatchDelete, openCreateDialog, pipelines.length]);
 
   const updateField = (scriptId, key, val) => {
     setConfigValues((prev) => ({
@@ -518,13 +534,32 @@ export default function SubscriptionsPage() {
           title={editingLink ? `${t('subscriptions.editLink')} · ${editingLink.name}` : t('subscriptions.createLink')}
           onClose={() => setFormOpen(false)}
         />
-        <Box sx={{ px: 2.5, borderBottom: '1px solid', borderColor: 'divider' }}>
+        <Box sx={{ px: 3, pb: 0.75 }}>
           <Tabs
             value={dialogTab}
             onChange={handleTabChange}
             variant="scrollable"
             scrollButtons="auto"
-            sx={{ minHeight: 40, '& .MuiTab-root': { minHeight: 40, py: 0.75 } }}
+            sx={{
+              minHeight: 38,
+              p: 0.45,
+              borderRadius: '9999px',
+              bgcolor: 'var(--sub-surface-high)',
+              display: 'inline-flex',
+              maxWidth: '100%',
+              '& .MuiTabs-indicator': { display: 'none' },
+              '& .MuiTab-root': {
+                minHeight: 32,
+                py: 0.5,
+                px: 2,
+                borderRadius: '9999px',
+                '&.Mui-selected': {
+                  bgcolor: 'var(--sub-card-bg)',
+                  color: 'primary.main',
+                  fontWeight: 600,
+                },
+              },
+            }}
           >
             <Tab label={t('subscriptions.tabConfig')} />
             <Tab label={t('subscriptions.tabLimits')} />
@@ -736,7 +771,7 @@ export default function SubscriptionsPage() {
           )}
         </DialogContent>
 
-        <DialogActions sx={{ borderTop: '1px solid', borderColor: 'divider' }}>
+        <DialogActions>
           {editingLink && (
             <Button
               color="warning"

@@ -41,6 +41,7 @@ import ScriptFormDialog from '../components/ScriptFormDialog.jsx';
 import OverrideFormDialog from '../components/OverrideFormDialog.jsx';
 import PipelineConfigForm from '../components/PipelineConfigForm.jsx';
 import TableToolbar from '../components/TableToolbar.jsx';
+import TypeFilterSelect from '../components/TypeFilterSelect.jsx';
 import { ScopeChip, createLabelsColumn } from '../components/ResourceChips.jsx';
 
 export default function PipelinesPage() {
@@ -51,6 +52,7 @@ export default function PipelinesPage() {
   const [scripts, setScripts] = useState([]);
   const [overrides, setOverrides] = useState([]);
   const [search, setSearch] = useState('');
+  const [kindFilter, setKindFilter] = useState('all');
   const [selectedIds, setSelectedIds] = useState([]);
 
   const [open, setOpen] = useState(false);
@@ -107,10 +109,11 @@ export default function PipelinesPage() {
     loadAll();
   }, [loadAll]);
 
-  const filteredPipelines = useMemo(
-    () => sortItemsByLabels(filterByQuery(pipelines, search)),
-    [pipelines, search],
-  );
+  const filteredPipelines = useMemo(() => {
+    const byKind =
+      kindFilter === 'all' ? pipelines : pipelines.filter((p) => (p.kind || 'request') === kindFilter);
+    return sortItemsByLabels(filterByQuery(byKind, search));
+  }, [pipelines, kindFilter, search]);
 
   const openCreate = useCallback(() => {
     setEditing(null);
@@ -143,6 +146,21 @@ export default function PipelinesPage() {
       <TableToolbar
         search={search}
         onSearchChange={setSearch}
+        searchWidth={{ xs: 155, sm: 260 }}
+        leftExtra={
+          <TypeFilterSelect
+            value={kindFilter}
+            onChange={setKindFilter}
+            options={[
+              { value: 'request', label: t('pipelines.kindRequest') },
+              { value: 'node_group', label: t('pipelines.kindNodeGroup') },
+              { value: 'node', label: t('pipelines.kindNode') },
+              { value: 'subscribe', label: t('pipelines.kindSubscribe') },
+              { value: 'override', label: t('pipelines.kindOverride') },
+            ]}
+            allLabel={t('common.allTypes')}
+          />
+        }
         selectedCount={selectedIds.length}
         onBatchDelete={handleBatchDelete}
       >
@@ -152,7 +170,7 @@ export default function PipelinesPage() {
       </TableToolbar>,
     );
     return () => setToolbarContent(null);
-  }, [setToolbarContent, t, search, selectedIds.length, handleBatchDelete, openCreate]);
+  }, [setToolbarContent, t, search, kindFilter, selectedIds.length, handleBatchDelete, openCreate]);
 
   const openEdit = (p) => {
     setEditing(p);
@@ -487,7 +505,9 @@ export default function PipelinesPage() {
               sx={{
                 border: '1px solid',
                 borderColor: 'divider',
-                borderRadius: 1,
+                borderRadius: '18px',
+                overflow: 'hidden',
+                bgcolor: 'var(--sub-surface-low)',
                 userSelect: draggingIdx !== null ? 'none' : 'auto',
               }}
             >

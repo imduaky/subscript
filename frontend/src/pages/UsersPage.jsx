@@ -43,6 +43,7 @@ import DialogHeader from '../components/DialogHeader.jsx';
 import LabelEditor from '../components/LabelEditor.jsx';
 import TableToolbar from '../components/TableToolbar.jsx';
 import { createLabelsColumn } from '../components/ResourceChips.jsx';
+import { UserGroupChip } from '../components/UserGroupChip.jsx';
 
 export default function UsersPage() {
   const { t } = useTranslation();
@@ -309,14 +310,7 @@ export default function UsersPage() {
               <Typography variant="caption" color="text.disabled">-</Typography>
             ) : (
               u.userGroups.map((ug) => (
-                <Chip
-                  key={ug.id}
-                  size="small"
-                  color={ug.isOwnerGroup ? 'primary' : 'default'}
-                  variant={ug.isOwnerGroup ? 'filled' : 'outlined'}
-                  label={ug.name}
-                  sx={{ height: 20, fontSize: 11 }}
-                />
+                <UserGroupChip key={ug.id} group={ug} />
               ))
             )}
           </Stack>
@@ -420,11 +414,9 @@ export default function UsersPage() {
               {vals.map((id) => {
                 const g = userGroups.find((x) => x.id === id);
                 return (
-                  <Chip
+                  <UserGroupChip
                     key={id}
-                    size="small"
-                    color={g?.isOwnerGroup ? 'primary' : 'default'}
-                    label={g?.name || id}
+                    group={g || { id, name: id, color: '', isOwnerGroup: false }}
                   />
                 );
               })}
@@ -433,7 +425,23 @@ export default function UsersPage() {
         >
           {userGroups.map((g) => (
             <MenuItem key={g.id} value={g.id}>
-              {g.name} {g.isOwnerGroup ? `(${t('userGroups.ownerGroupTag')})` : ''}
+              <Stack direction="row" spacing={1} alignItems="center">
+                {g.color && (
+                  <Box
+                    component="span"
+                    sx={{
+                      width: 9,
+                      height: 9,
+                      borderRadius: '9999px',
+                      bgcolor: g.color,
+                      flexShrink: 0,
+                    }}
+                  />
+                )}
+                <span>
+                  {g.name} {g.isOwnerGroup ? `(${t('userGroups.ownerGroupTag')})` : ''}
+                </span>
+              </Stack>
             </MenuItem>
           ))}
         </Select>
@@ -528,9 +536,11 @@ export default function UsersPage() {
             </Typography>
             <Box
               sx={{
-                p: 1.5,
-                borderRadius: 1,
-                bgcolor: 'action.hover',
+                p: 1.75,
+                borderRadius: '16px',
+                bgcolor: 'var(--sub-surface-container)',
+                border: '1px solid',
+                borderColor: 'divider',
                 fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
                 fontSize: 15,
                 fontWeight: 600,

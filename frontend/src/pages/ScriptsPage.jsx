@@ -11,7 +11,6 @@ import {
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
-import RefreshIcon from '@mui/icons-material/Refresh';
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { filterByQuery, sortItemsByLabels } from '@subscript/core';
@@ -19,6 +18,7 @@ import { useApp } from '../context/AppContext.jsx';
 import ResizableTable from '../components/ResizableTable.jsx';
 import ScriptFormDialog from '../components/ScriptFormDialog.jsx';
 import TableToolbar from '../components/TableToolbar.jsx';
+import TypeFilterSelect from '../components/TypeFilterSelect.jsx';
 import { ScopeChip, SourceTypeChip, createLabelsColumn } from '../components/ResourceChips.jsx';
 
 function resolveRouteScriptType(param) {
@@ -32,10 +32,11 @@ export default function ScriptsPage() {
   const { t } = useTranslation();
   const { scriptType: routeParam } = useParams();
   const activeType = resolveRouteScriptType(routeParam);
-  const { isOwner, request, notify, setToolbarContent } = useApp();
+  const { request, notify, setToolbarContent } = useApp();
 
   const [scripts, setScripts] = useState([]);
   const [search, setSearch] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('all');
   const [selectedIds, setSelectedIds] = useState([]);
   const [showAnonymous, setShowAnonymous] = useState(false);
 
@@ -62,25 +63,18 @@ export default function ScriptsPage() {
     loadScripts();
   }, [loadScripts]);
 
-  const filteredScripts = useMemo(
-    () => sortItemsByLabels(filterByQuery(scripts, search)),
-    [scripts, search],
-  );
+  const filteredScripts = useMemo(() => {
+    const bySource =
+      sourceFilter === 'all'
+        ? scripts
+        : scripts.filter((s) => (s.sourceType || 'inline') === sourceFilter);
+    return sortItemsByLabels(filterByQuery(bySource, search));
+  }, [scripts, sourceFilter, search]);
 
   const openCreate = useCallback(() => {
     setEditing(null);
     setEditorOpen(true);
   }, []);
-
-  const handleRefreshCache = useCallback(async () => {
-    try {
-      const res = await request('/api/cache/refresh', { method: 'POST', body: {} });
-      notify(t('common.cacheRefreshed', { count: res.cleared }), 'success');
-      await loadScripts();
-    } catch (err) {
-      notify(err.message, 'error');
-    }
-  }, [request, notify, t, loadScripts]);
 
   const handleBatchDelete = useCallback(async () => {
     const deletable = scripts.filter((s) => selectedIds.includes(s.id) && s.canEdit && !s.isAnonymous);
@@ -107,37 +101,44 @@ export default function ScriptsPage() {
         selectedCount={selectedIds.length}
         onBatchDelete={handleBatchDelete}
         leftExtra={
-          activeType !== 'request' ? (
-            <FormControlLabel
-              control={
-                <Switch
-                  size="small"
-                  checked={showAnonymous}
-                  onChange={(e) => setShowAnonymous(e.target.checked)}
-                />
-              }
-              label={
-                <Typography variant="caption" sx={{ whiteSpace: 'nowrap' }}>
-                  {t('common.showAnonymous')}
-                </Typography>
-              }
-              sx={{ ml: 0.5 }}
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ flexShrink: 0 }}>
+            <TypeFilterSelect
+              value={sourceFilter}
+              onChange={setSourceFilter}
+              options={[
+                { value: 'inline', label: t('common.inlineSource') },
+                { value: 'remote', label: t('common.remoteSource') },
+              ]}
+              allLabel={t('common.source')}
+              minWidth={104}
             />
-          ) : null
+            {activeType !== 'request' && (
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={showAnonymous}
+                    onChange={(e) => setShowAnonymous(e.target.checked)}
+                  />
+                }
+                label={
+                  <Typography variant="caption" sx={{ whiteSpace: 'nowrap' }}>
+                    {t('common.showAnonymous')}
+                  </Typography>
+                }
+                sx={{ ml: 0.25 }}
+              />
+            )}
+          </Stack>
         }
       >
-        {isOwner && (
-          <Button size="small" variant="outlined" startIcon={<RefreshIcon fontSize="small" />} onClick={handleRefreshCache}>
-            {t('common.refreshCache')}
-          </Button>
-        )}
         <Button size="small" variant="contained" startIcon={<AddIcon fontSize="small" />} onClick={openCreate}>
           {t('scripts.createScript')}
         </Button>
       </TableToolbar>,
     );
     return () => setToolbarContent(null);
-  }, [setToolbarContent, t, search, activeType, showAnonymous, selectedIds.length, handleBatchDelete, handleRefreshCache, openCreate, isOwner]);
+  }, [setToolbarContent, t, search, sourceFilter, activeType, showAnonymous, selectedIds.length, handleBatchDelete, openCreate]);
 
   const handleDelete = useCallback(
     async (script) => {
