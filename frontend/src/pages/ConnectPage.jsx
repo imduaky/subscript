@@ -16,6 +16,8 @@ import {
 import { useTheme } from '@mui/material/styles';
 import StorageIcon from '@mui/icons-material/Storage';
 import CloudQueueIcon from '@mui/icons-material/CloudQueue';
+import MenuBookOutlinedIcon from '@mui/icons-material/MenuBookOutlined';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../context/AppContext.jsx';
 import AppDialog from '../components/AppDialog.jsx';
@@ -278,6 +280,35 @@ export default function ConnectPage() {
               )}
             </>
           )}
+
+          <Divider sx={{ mt: 2.25, mb: 1.5 }} />
+          <Stack direction="row" spacing={1.5} justifyContent="center" alignItems="center">
+            <Button
+              size="small"
+              color="inherit"
+              component="a"
+              href="https://sub-docs.duaky.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              startIcon={<MenuBookOutlinedIcon fontSize="small" />}
+              endIcon={<OpenInNewIcon sx={{ fontSize: 13 }} />}
+              sx={{ color: 'text.secondary' }}
+            >
+              {t('common.docs')}
+            </Button>
+            <Button
+              size="small"
+              color="inherit"
+              component="a"
+              href="https://github.com/imduaky/subscript"
+              target="_blank"
+              rel="noopener noreferrer"
+              endIcon={<OpenInNewIcon sx={{ fontSize: 13 }} />}
+              sx={{ color: 'text.secondary' }}
+            >
+              {t('common.githubRepo')}
+            </Button>
+          </Stack>
         </CardContent>
       </Card>
 

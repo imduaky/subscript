@@ -118,6 +118,8 @@ export default {
     refreshCache: "Refresh Cache",
     cacheRefreshed: "Cache refreshed ({{count}} cleared)",
     preview: "Preview",
+    docs: "Documentation",
+    githubRepo: "GitHub",
     debug: "Debug",
     scope: "Scope",
     source: "Source",
@@ -517,5 +519,7 @@ export default {
     clearIndexedDb: "Clear IndexedDB",
     clearAll: "Clear All Local Data",
     cleared: "Local data cleared",
+    linksSection: "Documentation & Links",
+    linksDesc: "Read the SubScript scripting API reference or visit the source repository.",
   },
 };

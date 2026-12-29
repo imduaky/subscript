@@ -22,7 +22,7 @@ jobs:
     # Configure Required Reviewers on the 'cloudflare-docs' GitHub Environment to require approval before deploy
     environment:
       name: cloudflare-docs
-      url: https://docs.sub.duaky.com
+      url: https://sub-docs.duaky.com
     steps:
       - name: Validate Cloudflare secrets
         env:

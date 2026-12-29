@@ -24,6 +24,8 @@ import DarkModeIcon from '@mui/icons-material/DarkMode';
 import LightModeIcon from '@mui/icons-material/LightMode';
 import SettingsBrightnessIcon from '@mui/icons-material/SettingsBrightness';
 import CheckIcon from '@mui/icons-material/Check';
+import MenuBookOutlinedIcon from '@mui/icons-material/MenuBookOutlined';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../context/AppContext.jsx';
 import { MD3_COLOR_THEMES } from '../theme/theme.js';
@@ -411,6 +413,39 @@ export default function SettingsPage() {
             </Box>
           </Box>
         )}
+
+        {/* Documentation & Project Links Bubble */}
+        <Box sx={bubbleCardSx}>
+          <Typography variant="subtitle1" fontWeight={600} gutterBottom>
+            {t('settings.linksSection')}
+          </Typography>
+          <PlainHint sx={{ mb: 1.75 }}>{t('settings.linksDesc')}</PlainHint>
+          <Stack direction="row" spacing={1.25} flexWrap="wrap" useFlexGap>
+            <Button
+              size="small"
+              variant="outlined"
+              component="a"
+              href="https://sub-docs.duaky.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              startIcon={<MenuBookOutlinedIcon fontSize="small" />}
+              endIcon={<OpenInNewIcon sx={{ fontSize: 14 }} />}
+            >
+              {t('common.docs')}
+            </Button>
+            <Button
+              size="small"
+              variant="outlined"
+              component="a"
+              href="https://github.com/imduaky/subscript"
+              target="_blank"
+              rel="noopener noreferrer"
+              endIcon={<OpenInNewIcon sx={{ fontSize: 14 }} />}
+            >
+              {t('common.githubRepo')}
+            </Button>
+          </Stack>
+        </Box>
       </Box>
 
       {/* Edit Backend Name / URL Dialog */}

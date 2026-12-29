@@ -118,6 +118,8 @@ export default {
     refreshCache: "刷新缓存",
     cacheRefreshed: "已刷新缓存（清理 {{count}} 条）",
     preview: "预览",
+    docs: "使用文档",
+    githubRepo: "GitHub",
     debug: "Debug",
     scope: "作用域",
     source: "来源",
@@ -508,5 +510,7 @@ export default {
     clearIndexedDb: "清理 IndexedDB",
     clearAll: "清空全部本地数据",
     cleared: "已清理本地数据",
+    linksSection: "文档与资源",
+    linksDesc: "查看 SubScript 脚本 API 参考文档或访问项目源码仓库。",
   },
 };

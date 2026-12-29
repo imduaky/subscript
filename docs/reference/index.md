@@ -2,6 +2,9 @@
 
 SubScript 提供基于 V8 隔离沙箱（`isolated-vm`）的可编程代理订阅与配置管线。通过标准化的 `lib` 工具库与 5 种明确划分的脚本类型，你可以在不触碰宿主服务器环境的前提下，完成订阅拉取解析、节点筛选改写、DNS/GeoIP 增强、以及面向 Sing-box / Mihomo 的多版本配置生成。
 
+- **GitHub 仓库**：[https://github.com/imduaky/subscript](https://github.com/imduaky/subscript)
+- **在线前端**：[https://sub.duaky.com](https://sub.duaky.com)
+
 ---
 
 ## 沙箱运行环境
