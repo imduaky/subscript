@@ -2,7 +2,7 @@
 # Build from the repository root so workspace dependencies (`@subscript/core`) are available:
 #   docker build -f frontend/Dockerfile -t subscript-frontend .
 
-FROM node:24-slim AS builder
+FROM node:26-slim AS builder
 
 RUN npm install -g pnpm@12
 

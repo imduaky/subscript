@@ -1,17 +1,17 @@
 {
   "name": "subscript",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "SubScript proxy subscription management platform",
   "scripts": {
-    "dev": "node --watch src/index.js",
-    "start": "node src/index.js",
+    "dev": "node --no-node-snapshot --watch src/index.js",
+    "start": "node --no-node-snapshot src/index.js",
     "dev:frontend": "pnpm --filter @subscript/frontend dev",
     "build:frontend": "pnpm --filter @subscript/frontend build",
     "build:sandbox-libs": "node scripts/build-sandbox-libs.mjs",
-    "test": "pnpm --filter @subscript/core test && node --test test/**/*.test.js",
-    "test:backend": "node --test test/**/*.test.js",
+    "test": "pnpm --filter @subscript/core test && node --no-node-snapshot --test test/**/*.test.js",
+    "test:backend": "node --no-node-snapshot --test test/**/*.test.js",
     "test:core": "pnpm --filter @subscript/core test"
   },
   "dependencies": {

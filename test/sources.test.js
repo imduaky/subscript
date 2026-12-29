@@ -20,6 +20,9 @@ function startServer(server) {
 }
 
 function closeServer(server) {
+  if (typeof server.closeAllConnections === 'function') {
+    server.closeAllConnections();
+  }
   return new Promise((resolve) => server.close(() => resolve()));
 }
 
@@ -65,7 +68,10 @@ test('fetchSubscriptionText supports HTTP proxy auth and SOCKS5 RFC 1929 auth', 
 
   // 3. Minimal SOCKS5 proxy requiring username/password auth (RFC 1929)
   let socks5Hits = 0;
+  const socks5Sockets = new Set();
   const socks5Proxy = net.createServer((client) => {
+    socks5Sockets.add(client);
+    client.on('close', () => socks5Sockets.delete(client));
     let stage = 'greeting';
     let buf = Buffer.alloc(0);
     const onData = (chunk) => {
@@ -165,6 +171,7 @@ test('fetchSubscriptionText supports HTTP proxy auth and SOCKS5 RFC 1929 auth', 
       /private|reserved|local/i,
     );
   } finally {
+    for (const s of socks5Sockets) s.destroy();
     await Promise.all([closeServer(targetServer), closeServer(httpProxy), closeServer(socks5Proxy)]);
   }
 });

@@ -130,7 +130,10 @@ test('lib.createResolver works end-to-end inside isolated-vm (UDP, TCP, DoH, ECS
 
   // Start local mock TCP DNS server
   let tcpQueries = 0;
+  const tcpSockets = new Set();
   const tcpServer = net.createServer((socket) => {
+    tcpSockets.add(socket);
+    socket.on('close', () => tcpSockets.delete(socket));
     let buf = Buffer.alloc(0);
     socket.on('data', (chunk) => {
       buf = Buffer.concat([buf, chunk]);
@@ -144,7 +147,7 @@ test('lib.createResolver works end-to-end inside isolated-vm (UDP, TCP, DoH, ECS
             answers: [{ type: 'A', name: q.name, ttl: 90, data: '1.1.1.1' }],
             aa: false,
           });
-          socket.write(dnsPacket.streamEncode(dnsPacket.decode(resp)));
+          socket.end(dnsPacket.streamEncode(dnsPacket.decode(resp)));
         }
       }
     });
@@ -326,6 +329,7 @@ test('lib.createResolver works end-to-end inside isolated-vm (UDP, TCP, DoH, ECS
     assert.deepEqual(partialAddrs, ['198.51.100.7']);
   } finally {
     udpServer.close();
+    for (const s of tcpSockets) s.destroy();
     tcpServer.close();
     db.close();
     clearResolverCache();
