@@ -1,0 +1,42 @@
+# Version control & CI
+.git
+.gitignore
+.github
+
+# Dependencies
+node_modules
+frontend/node_modules
+packages/*/node_modules
+
+# Build outputs
+dist
+frontend/dist
+
+# Runtime data & databases
+data/
+data/*.sqlite*
+*.db
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Local environment & editor files
+.env
+.env.*
+.DS_Store
+Thumbs.db
+*.log
+
+# Documentation, tests, deployment examples & agent workspaces
+docs/
+test/
+packages/*/test/
+deploy/
+.agents/
+.agents-workspace/
+AGENTS.md
+README.md
+Dockerfile*
+.dockerignore
+
+# NOTE: Do NOT exclude assets/ — Dockerfile.backend copies baked-in GeoIP MMDB from assets/.

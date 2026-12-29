@@ -1,0 +1,64 @@
+# syntax=docker/dockerfile:1
+
+FROM node:24-slim AS builder
+
+# Native build toolchain required for compiling isolated-vm on glibc linux/amd64 & linux/arm64
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 \
+    make \
+    g++ \
+  && rm -rf /var/lib/apt/lists/*
+
+RUN npm install -g pnpm@12
+
+WORKDIR /app
+
+# Copy workspace manifests first to maximize Docker layer caching
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/core/package.json ./packages/core/package.json
+COPY frontend/package.json ./frontend/package.json
+
+# Install dependencies for backend root + @subscript/core (including devDeps such as esbuild for sandbox bundling)
+RUN CI=true pnpm install --frozen-lockfile --filter subscript...
+
+# Copy backend source, shared core package, build script, and optional bundled GeoIP assets
+COPY packages/core ./packages/core
+COPY src ./src
+COPY scripts ./scripts
+COPY assets ./assets
+
+# Build pre-bundled sandbox libraries (js-yaml, ip-address, cidr-tools, jsonc-parser, region)
+RUN pnpm run build:sandbox-libs
+
+# Prune devDependencies for the runtime image using the local pnpm store
+RUN CI=true pnpm install --prod --frozen-lockfile --offline --filter subscript...
+
+
+FROM node:24-slim AS runtime
+
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=3000 \
+    SUBSCRIPT_SERVE_FRONTEND=false \
+    SUBSCRIPT_DB_PATH=/app/data/subscript.sqlite \
+    SUBSCRIPT_GEOIP_BUNDLED_MMDB_PATH=/app/assets/ipinfo_lite.mmdb
+
+COPY --from=builder /app/package.json /app/pnpm-workspace.yaml ./
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/packages/core ./packages/core
+COPY --from=builder /app/src ./src
+COPY --from=builder /app/assets ./assets
+
+# Persistent data directory for SQLite and optional auto-updated GeoIP MMDB files
+RUN mkdir -p /app/data && chown -R node:node /app/data
+
+USER node
+
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+
+CMD ["node", "src/index.js"]

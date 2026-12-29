@@ -1,0 +1,75 @@
+# SubScript Production Deployment Example (Split Frontend + Backend + Nginx Gateway)
+#
+# Quick start:
+#   1. Generate a 32-byte base64 master encryption key:
+#        export SUBSCRIPT_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+#      (or put SUBSCRIPT_ENCRYPTION_KEY=... inside deploy/.env)
+#   2. Ensure ./data is writable by UID 1000 (the non-root `node` user in the backend image):
+#        mkdir -p ./data && chown 1000:1000 ./data
+#   3. Start the stack:
+#        docker compose up -d
+#   4. Open http://localhost:8080
+
+services:
+  backend:
+    image: ghcr.io/imduaky/subscript:latest
+    # Uncomment to build locally from the repository root instead of pulling from GHCR:
+    # build:
+    #   context: ..
+    #   dockerfile: Dockerfile.backend
+    restart: unless-stopped
+    environment:
+      # Required: 32-byte base64-encoded master encryption key (generate via `openssl rand -base64 32`)
+      SUBSCRIPT_ENCRYPTION_KEY: ${SUBSCRIPT_ENCRYPTION_KEY:?Set SUBSCRIPT_ENCRYPTION_KEY (openssl rand -base64 32)}
+
+      # Trust X-Forwarded-For / X-Real-IP headers from the Nginx gateway so request.ip reflects the real client IP
+      SUBSCRIPT_TRUST_PROXY: "true"
+
+      # Backend serves API/subscription endpoints only; frontend is served by the separate frontend container
+      SUBSCRIPT_SERVE_FRONTEND: "false"
+      SUBSCRIPT_DB_PATH: /app/data/subscript.sqlite
+
+      # CORS allowed origins/hosts (comma-separated, supports full origins, hostnames, *.domain, or *).
+      # When unset, defaults to allowing: sub.duaky.com, 127.0.0.1, localhost
+      # SUBSCRIPT_CORS_ORIGIN: sub.duaky.com,https://sub.example.com,localhost,127.0.0.1
+
+      # Optional GeoIP online auto-update (baked-in ipinfo_lite.mmdb is used automatically even without a token)
+      # SUBSCRIPT_IPINFO_TOKEN: ""
+      # SUBSCRIPT_GEOIP_AUTO_UPDATE: "true"
+
+      # Optional structured JSON logs for log collectors
+      # SUBSCRIPT_LOGGER_FORMAT: json
+    volumes:
+      # Persist SQLite database and optional runtime-updated GeoIP MMDB files
+      - ./data:/app/data
+    networks:
+      - subscript
+
+  frontend:
+    image: ghcr.io/imduaky/subscript-frontend:latest
+    # Uncomment to build locally from the repository root instead of pulling from GHCR:
+    # build:
+    #   context: ..
+    #   dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    networks:
+      - subscript
+
+  nginx:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - subscript
+
+networks:
+  subscript:
+    driver: bridge
