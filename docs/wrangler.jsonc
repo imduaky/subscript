@@ -1,0 +1,15 @@
+{
+  "name": "subscript-docs",
+  "compatibility_date": "2026-12-29",
+  "workers_dev": true,
+  "assets": {
+    "directory": "../site",
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    {
+      "pattern": "docs.sub.duaky.com",
+      "custom_domain": true
+    }
+  ]
+}

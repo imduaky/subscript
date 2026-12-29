@@ -1,4 +1,4 @@
-name: Deploy Frontend to Cloudflare Pages
+name: Deploy Frontend to Cloudflare Workers
 
 on:
   release:
@@ -18,8 +18,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy-cloudflare-pages:
-    name: Build and deploy frontend to Cloudflare Pages
+  deploy-cloudflare-worker:
+    name: Build and deploy frontend to Cloudflare Workers
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Configure Required Reviewers on the 'cloudflare-frontend' GitHub Environment to require approval before deploy
@@ -60,13 +60,14 @@ jobs:
       - name: Install Wrangler CLI
         run: npm install -g wrangler@4
 
-      - name: Deploy to Cloudflare Pages
+      - name: Deploy to Cloudflare Workers
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'subscript' }}
+          CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME || '' }}
         run: |
-          wrangler pages deploy frontend/dist \
-            --project-name="$CLOUDFLARE_PAGES_PROJECT" \
-            --branch=main \
-            --commit-dirty=true
+          if [ -n "$CLOUDFLARE_WORKER_NAME" ]; then
+            wrangler deploy --config frontend/wrangler.jsonc --name "$CLOUDFLARE_WORKER_NAME"
+          else
+            wrangler deploy --config frontend/wrangler.jsonc
+          fi
